@@ -1,0 +1,16 @@
+<dialog class="support-dialog" data-support-dialog aria-labelledby="support-title">
+    <section class="support-dialog__panel">
+        <button class="support-dialog__close" type="button" data-support-close aria-label="Fechar suporte">
+            <i class="bi bi-x-lg" aria-hidden="true"></i>
+        </button>
+        <h2 id="support-title">Suporte</h2>
+        <p>Envie sua mensagem para a equipe da Liga.</p>
+        <form action="{{ url_for('enviar_suporte') }}" method="post" data-support-form>
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+            <label for="support-message">Mensagem</label>
+            <textarea id="support-message" name="message" rows="5" maxlength="3000" required></textarea>
+            <p class="support-dialog__status" data-support-status role="status" aria-live="polite" hidden></p>
+            <button class="support-dialog__submit" type="submit">Enviar</button>
+        </form>
+    </section>
+</dialog>

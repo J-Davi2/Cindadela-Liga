@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="{{ url_for('static', filename='assets/favicon1.png') }}" type="image/png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
+    <script src="{{ url_for('static', filename='function/detalhes.js') }}" defer></script>
+    <title>Membros | Liga da Injustiça</title>
+</head>
+<body>
+    <header class="header">
+        <div class="logo">
+            <a href="{{ url_for('homepage') }}"><img src="{{ url_for('static', filename='assets/logo3.png') }}" alt="Liga da Injustiça"></a>
+        </div>
+        <meu-nav profile-url="{{ url_for('perfil') }}"></meu-nav>
+        <div class="account-actions">
+            <details class="settings-menu">
+                <summary aria-label="Abrir configurações" title="Configurações">
+                    <i class="bi bi-gear-fill" aria-hidden="true"></i>
+                </summary>
+                <div class="settings-popover">
+                    <button type="button" data-support-open>Suporte</button>
+                    {% if g.current_user["papel"] in ["admin", "mestre"] %}
+                        <a href="{{ url_for('painel_admin') }}">Admin</a>
+                    {% endif %}
+                    <form action="{{ url_for('logout') }}" method="post">
+                        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit">Sair</button>
+                    </form>
+                </div>
+            </details>
+        </div>
+    </header>
+
+    <main class="members-page">
+        <section class="members-intro">
+            <p class="members-kicker">Liga da Injustiça</p>
+            <h1>Nossos membros</h1>
+            <p>Conheça quem faz parte da Liga.</p>
+        </section>
+
+        {% if members %}
+            <section class="members-grid" aria-label="Lista de membros">
+                {% for member in members %}
+                    <article class="member-card">
+                        <div class="member-card__top">
+                            <div class="member-avatar">
+                                {% if member["foto_perfil"] %}
+                                    <img src="{{ uploaded_image_url('profiles', member['foto_perfil']) }}" alt="Foto de {{ member['nome'] }}">
+                                {% else %}
+                                    <span aria-label="Sem foto de perfil" title="Sem foto de perfil">
+                                        <i class="bi bi-person-fill" aria-hidden="true"></i>
+                                    </span>
+                                {% endif %}
+                            </div>
+                            <div class="member-heading">
+                                <h2>{{ member["nome"] }}</h2>
+                                {% if member["idade"] is not none %}
+                                    <p>{{ member["idade"] }} anos</p>
+                                {% else %}
+                                    <p>Idade não informada</p>
+                                {% endif %}
+                                <span class="member-role">{{ member["cargo"] }}</span>
+                                {% if member["sexo"] %}
+                                    <span class="member-sex">{{ member["sexo"] }}</span>
+                                {% endif %}
+                            </div>
+                        </div>
+
+                        <p class="member-status">
+                            <span class="status-dot {{ PROFILE_STATUSES.get(member['status'], 'status-calm') }}" aria-hidden="true"></span>
+                            <span>{{ member["status"] }}</span>
+                        </p>
+
+                        <p class="member-birthday">
+                            <i class="bi bi-gift-fill" aria-hidden="true"></i>
+                            {% if member["aniversario_em_dias"] is none %}
+                                Aniversário não informado
+                            {% elif member["aniversario_em_dias"] == 0 %}
+                                Aniversário: É hoje!
+                            {% elif member["aniversario_em_dias"] == 1 %}
+                                Aniversário: Falta 1 dia.
+                            {% else %}
+                                Aniversário: Faltam {{ member["aniversario_em_dias"] }} dias.
+                            {% endif %}
+                        </p>
+
+                        {% if member["funcao"] %}
+                            <p><span class="profile-function">{{ member["funcao"] }}</span></p>
+                        {% endif %}
+
+                        {% if member["bio"] %}
+                            <p class="member-bio">{{ member["bio"] }}</p>
+                        {% else %}
+                            <p class="member-bio member-bio--empty">Este membro ainda não adicionou uma bio.</p>
+                        {% endif %}
+                    </article>
+                {% endfor %}
+            </section>
+        {% else %}
+            <p class="members-empty">Ainda não há membros cadastrados.</p>
+        {% endif %}
+    </main>
+
+    <meu-rodape></meu-rodape>
+    {% include "_support_dialog.html" %}
+</body>
+</html>

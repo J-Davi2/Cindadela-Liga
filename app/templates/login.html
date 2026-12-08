@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <link rel="stylesheet" href="../static/css/login.css">
+    <!-- icones / favicon -->
+    <link rel="icon" href="{{ url_for('static', filename='assets/favicon1.png') }}" type="image/png">
+
+    
+    <!-- bootstrap -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
+
+
+    <!-- JavaScript -->
+    <script src="../static/function/detalhes.js" defer></script>
+    
+    <!-- Titulo-->
+    <title>Login</title>
+
+</head>
+<body>
+
+    <header>
+        <div class="container-title">
+            <p>
+                <img src="../static/assets/logo3.png" alt="">
+            </p>
+        </div>
+
+    </header>
+    
+    <div class="container">
+
+        <main>
+            <form action="{{ url_for('login') }}" method="post">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <h1>Login</h1>
+                {% for category, message in get_flashed_messages(with_categories=true) %}
+                    <p class="message {{ category }}" role="alert">{{ message }}</p>
+                {% endfor %}
+                <div class="box-form">
+                    <input type="text" name="usuario" placeholder="Usuário" autocomplete="username" required>
+                </div> <!-- box-form -->
+
+                <div class="box-form">
+                    <input type="password" name="senha" id="password" placeholder="Senha" autocomplete="current-password" required>
+                </div> <!-- box-form -->
+
+                <div class="lembrar-de-mim">
+                    <label for="lembrar"><input type="checkbox" name="lembrar" id="lembrar">Lembrar de mim</label>
+                </div> <!-- lembrar-de-mim -->
+
+                <button class="btn-enviar" type="submit">Login</button>
+
+                <div class="cadastrar">
+                    <a href="{{ url_for('homepage') }}">Voltar ao início</a>
+                </div>
+            </form> <!-- Final Form -->
+        </main>
+
+        <!-- RODAPÉ -->
+
+        <meu-rodape> </meu-rodape>
+        
+    </div><!-- container -->
+
+
+
+</body>
+</html>

@@ -1,0 +1,107 @@
+.titulo h1 {
+
+    font-family: "roboto", sans-serif;
+    font-weight: 400;
+    font-style: normal;
+    font-size: 50px;
+    text-align: center;
+    margin-top: 30px;
+
+}
+
+
+.formEventos form{
+
+    text-align: center;
+    margin: 30px auto;
+
+}
+
+
+.seletores  {
+    display: flex;
+    padding: 20px 2%;
+    margin: 30px 15% ;
+    border-radius: 8px;
+    border: 1px solid #ab1114;
+    background-color: #16191bf6;
+    transition: 0.5s;
+
+}
+
+
+.seletores:hover {
+
+    box-shadow: 0 6px 20px #472b2b;
+    border: none;
+
+}
+
+
+.seletores2 {
+
+    display: flex;
+    flex-direction: column;   /* FORÇA A LABEL FICAR EM CIMA E O INPUT EMBAIXO */
+    align-items: flex-start;  /* Alinha os textos à esquerda */
+    width: 100%;               /* Faz cada bloco ocupar metade da linha */
+    gap: 8px; 
+    margin: 0 10px 0 ;
+
+}
+
+
+/* Estilo padrão para que todos os campos fiquem do mesmo tamanho */
+.seletores2 input,
+.seletores2 select,
+.seletores2 textarea {
+
+    width: 100%;
+    padding: 15px;
+    border-radius: 8px 0;
+    background-color: #ab111450;
+    color: #a3a8ae;
+    box-sizing: border-box;
+
+}
+
+.seletores2 textarea {
+    resize: none;
+}
+
+
+.seletores2 select option{
+        color: #8d8e91;
+        font-family: "roboto", sans-serif;
+        background-color: #0f0c0c;
+}
+
+
+.button {
+
+    margin: 0 auto;
+    max-width: 400px;
+
+}
+
+.button input{
+
+    cursor: pointer;
+    font-size: 18px;
+
+}
+
+@media (max-width: 760px) {
+    .titulo h1 {
+        font-size: clamp(2rem, 8vw, 2.8rem);
+    }
+
+    .seletores {
+        flex-direction: column;
+        gap: 16px;
+        margin: 24px 5%;
+    }
+
+    .seletores2 {
+        margin: 0;
+    }
+}

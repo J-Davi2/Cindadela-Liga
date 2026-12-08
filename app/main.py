@@ -1,0 +1,838 @@
+from datetime import date
+from email.message import EmailMessage
+from io import BytesIO
+import os
+import re
+import secrets
+import smtplib
+import ssl
+import sys
+from datetime import timedelta
+from functools import wraps
+from getpass import getpass
+
+from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
+from PIL import Image, ImageOps, UnidentifiedImageError
+from werkzeug.security import check_password_hash
+
+if __package__:
+    from .database.auth import (
+        DATABASE_ERRORS,
+        INTEGRITY_ERRORS,
+        create_notice,
+        create_event,
+        create_user,
+        delete_notice,
+        delete_event,
+        delete_user,
+        get_event,
+        get_notice,
+        get_user_by_id,
+        get_user_password_hash,
+        get_user_by_username,
+        has_master_user,
+        init_auth_db,
+        list_events,
+        list_notices,
+        list_public_members,
+        list_users,
+        update_event,
+        update_notice,
+        update_user,
+        update_user_profile,
+        update_user_role,
+    )
+    from .storage import delete_image, image_url, save_image
+else:
+    from database.auth import (
+        DATABASE_ERRORS,
+        INTEGRITY_ERRORS,
+        create_notice,
+        create_event,
+        create_user,
+        delete_notice,
+        delete_event,
+        delete_user,
+        get_event,
+        get_notice,
+        get_user_by_id,
+        get_user_password_hash,
+        get_user_by_username,
+        has_master_user,
+        init_auth_db,
+        list_events,
+        list_notices,
+        list_public_members,
+        list_users,
+        update_event,
+        update_notice,
+        update_user,
+        update_user_profile,
+        update_user_role,
+    )
+    from storage import delete_image, image_url, save_image
+
+app = Flask(__name__)
+secret_key = os.environ.get("SECRET_KEY")
+if os.environ.get("VERCEL") and not secret_key:
+    raise RuntimeError("Configure SECRET_KEY nas variáveis de ambiente do Vercel.")
+if os.environ.get("VERCEL") and not os.environ.get("DATABASE_URL"):
+    raise RuntimeError("Configure DATABASE_URL para usar o banco persistente.")
+if os.environ.get("VERCEL") and not (
+    os.environ.get("SUPABASE_URL") and os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
+):
+    raise RuntimeError("Configure as credenciais do Supabase Storage no Vercel.")
+app.config["SECRET_KEY"] = secret_key or secrets.token_hex(32)
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["SESSION_COOKIE_SECURE"] = bool(os.environ.get("VERCEL"))
+app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024
+app.permanent_session_lifetime = timedelta(days=30)
+SUPPORT_EMAIL = "dainjustical@gmail.com"
+
+init_auth_db()
+
+
+@app.context_processor
+def inject_image_url():
+    return {"uploaded_image_url": image_url}
+
+
+class SupportEmailConfigurationError(Exception):
+    pass
+
+
+def send_support_email(message, user):
+    host = os.environ.get("SMTP_HOST", "").strip()
+    username = os.environ.get("SMTP_USERNAME", "").strip()
+    password = os.environ.get("SMTP_PASSWORD", "")
+    if not host or not username or not password:
+        raise SupportEmailConfigurationError(
+            "O envio do suporte ainda não foi configurado no servidor."
+        )
+
+    try:
+        port = int(os.environ.get("SMTP_PORT", "587"))
+    except ValueError as error:
+        raise SupportEmailConfigurationError(
+            "A configuração SMTP_PORT precisa ser um número."
+        ) from error
+    if not 1 <= port <= 65535:
+        raise SupportEmailConfigurationError(
+            "A configuração SMTP_PORT está fora do intervalo permitido."
+        )
+
+    email = EmailMessage()
+    email["From"] = username
+    email["To"] = SUPPORT_EMAIL
+    email["Reply-To"] = user["email"]
+    email["Subject"] = "Mensagem de suporte - Liga da Injustiça"
+    email.set_content(
+        f"Mensagem enviada por {user['nome']} (@{user['usuario']}) "
+        f"<{user['email']}>:\n\n{message}"
+    )
+
+    if port == 465:
+        with smtplib.SMTP_SSL(
+            host, port, timeout=15, context=ssl.create_default_context()
+        ) as server:
+            server.login(username, password)
+            server.send_message(email)
+    else:
+        with smtplib.SMTP(host, port, timeout=15) as server:
+            server.starttls(context=ssl.create_default_context())
+            server.login(username, password)
+            server.send_message(email)
+
+
+PROFILE_FUNCTIONS = (
+    "Altista",
+    "Defeituoso",
+    "Pantchaino",
+    "Pantchaina",
+    "Ciço anão",
+    "Lazaró",
+    "Matador de Exu",
+    "Lenhador de Fantasma",
+    "Winchester",
+    "Snorlax",
+    "Invertido",
+)
+PROFILE_STATUSES = {
+    "Estressado": "status-stressed",
+    "Feliz": "status-happy",
+    "Calmo": "status-calm",
+    "Doido": "status-wild",
+}
+PROFILE_SEXES = ("Masculino", "Feminino", "Outros", "Macaco", "Alienígena", "Bilu-teteia")
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped_view(*args, **kwargs):
+        user_id = session.get("user_id")
+        if user_id is None:
+            flash("Entre na sua conta para acessar seu perfil.", "error")
+            return redirect(url_for("login"))
+
+        user = get_user_by_id(user_id)
+        if user is None:
+            session.clear()
+            flash("Sua sessão expirou. Entre novamente.", "error")
+            return redirect(url_for("login"))
+
+        g.current_user = user
+        return view(*args, **kwargs)
+
+    return wrapped_view
+
+
+def admin_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped_view(*args, **kwargs):
+        if g.current_user["papel"] not in {"admin", "mestre"}:
+            abort(403)
+        return view(*args, **kwargs)
+
+    return wrapped_view
+
+
+def master_required(view):
+    @wraps(view)
+    @login_required
+    def wrapped_view(*args, **kwargs):
+        if g.current_user["papel"] != "mestre":
+            abort(403)
+        return view(*args, **kwargs)
+
+    return wrapped_view
+
+
+@app.context_processor
+def inject_csrf_token():
+    def csrf_token():
+        if "_csrf_token" not in session:
+            session["_csrf_token"] = secrets.token_urlsafe(32)
+        return session["_csrf_token"]
+
+    return {"csrf_token": csrf_token}
+
+
+@app.before_request
+def validate_csrf_token():
+    if request.method == "POST":
+        token = session.get("_csrf_token")
+        submitted_token = request.form.get("_csrf_token", "")
+        if not token or not secrets.compare_digest(token, submitted_token):
+            abort(400, description="Token de segurança inválido. Atualize a página e tente novamente.")
+
+
+def validate_user_fields(nome, usuario, email, senha=None, confirmar_senha=None):
+    if not nome or len(nome) > 80:
+        return "Informe o nome (até 80 caracteres)."
+    if not re.fullmatch(r"[a-z0-9_.-]{3,30}", usuario):
+        return "O usuário deve ter de 3 a 30 caracteres: letras, números, ponto, hífen ou sublinhado."
+    if len(email) > 254 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        return "Informe um e-mail válido."
+    if senha is not None:
+        if len(senha) < 8 or len(senha) > 128:
+            return "A senha deve ter entre 8 e 128 caracteres."
+        if senha != confirmar_senha:
+            return "As senhas não coincidem."
+    return None
+
+
+def save_profile_picture(upload, user_id):
+    upload.stream.seek(0, os.SEEK_END)
+    upload_size = upload.stream.tell()
+    upload.stream.seek(0)
+    if upload_size > 5 * 1024 * 1024:
+        raise ValueError("A foto deve ter até 5 MB.")
+
+    try:
+        image = Image.open(upload.stream)
+        if image.format not in {"JPEG", "PNG", "GIF", "WEBP"}:
+            raise ValueError("Envie uma imagem JPG, PNG, GIF ou WebP.")
+        if image.width * image.height > 20_000_000:
+            raise ValueError("A imagem é grande demais. Reduza a resolução e tente novamente.")
+        image.load()
+        image = ImageOps.exif_transpose(image)
+        image.thumbnail((600, 600))
+        image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
+        image_data = BytesIO()
+        image.save(image_data, format="WEBP", quality=85, method=6)
+    except ValueError:
+        raise
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
+        raise ValueError("Não foi possível ler essa imagem. Escolha um arquivo de imagem válido.") from error
+
+    filename = f"user_{user_id}_{secrets.token_hex(12)}.webp"
+    save_image("profiles", filename, image_data.getvalue())
+    return filename
+
+
+def remove_profile_picture(filename):
+    delete_image("profiles", filename)
+
+
+def save_event_image(upload):
+    upload.stream.seek(0, os.SEEK_END)
+    upload_size = upload.stream.tell()
+    upload.stream.seek(0)
+    if upload_size > 5 * 1024 * 1024:
+        raise ValueError("A imagem do evento deve ter até 5 MB.")
+
+    try:
+        image = Image.open(upload.stream)
+        if image.format not in {"JPEG", "PNG", "GIF", "WEBP"}:
+            raise ValueError("Envie uma imagem JPG, PNG, GIF ou WebP.")
+        if image.width * image.height > 20_000_000:
+            raise ValueError("A imagem é grande demais. Reduza a resolução e tente novamente.")
+        image.load()
+        image = ImageOps.exif_transpose(image)
+        image.thumbnail((1400, 1000))
+        image = image.convert("RGBA" if "A" in image.getbands() else "RGB")
+        image_data = BytesIO()
+        image.save(image_data, format="WEBP", quality=85, method=6)
+    except ValueError:
+        raise
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError) as error:
+        raise ValueError("Não foi possível ler essa imagem. Escolha um arquivo válido.") from error
+
+    filename = f"event_{secrets.token_hex(12)}.webp"
+    save_image("events", filename, image_data.getvalue())
+    return filename
+
+
+def remove_event_image(filename):
+    delete_image("events", filename)
+
+
+def can_manage_user(actor, target):
+    if target["papel"] == "mestre" or target["id"] == actor["id"]:
+        return False
+    return actor["papel"] == "mestre" or target["papel"] == "usuario"
+
+
+def event_form_values():
+    return {
+        "nome": request.form.get("nome", "").strip(),
+        "local": request.form.get("local", "").strip(),
+        "tipo": request.form.get("tipo", "").strip(),
+        "data": request.form.get("data", "").strip(),
+        "resumo": request.form.get("resumo", "").strip(),
+    }
+
+
+def validate_event(values):
+    if not values["nome"] or len(values["nome"]) > 100:
+        return "Informe o nome do evento (até 100 caracteres)."
+    if not values["local"] or len(values["local"]) > 150:
+        return "Informe o local do evento (até 150 caracteres)."
+    if not values["tipo"] or len(values["tipo"]) > 50:
+        return "Selecione o tipo do evento."
+    if not values["data"]:
+        return "Informe a data do evento."
+    if len(values["resumo"]) > 1000:
+        return "O resumo deve ter até 1000 caracteres."
+    return None
+
+
+def create_master_from_terminal():
+    if has_master_user():
+        raise SystemExit("Já existe uma conta mestre.")
+
+    print("Criar a conta administradora mestre (a senha não será exibida).")
+    nome = input("Nome completo: ").strip()
+    usuario = input("Usuário: ").strip().casefold()
+    email = input("E-mail: ").strip().casefold()
+    senha = getpass("Senha (mínimo 8 caracteres): ")
+    confirmar_senha = getpass("Confirme a senha: ")
+    error = validate_user_fields(nome, usuario, email, senha, confirmar_senha)
+    if error:
+        raise SystemExit(error)
+
+    try:
+        create_user(nome, usuario, email, senha, papel="mestre")
+    except INTEGRITY_ERRORS as error:
+        raise SystemExit("Esse usuário ou e-mail já está cadastrado.") from error
+    print(f"Conta mestre '{usuario}' criada.")
+
+
+def days_until_birthday(birth_date, today):
+    try:
+        next_birthday = date(today.year, birth_date.month, birth_date.day)
+    except ValueError:
+        next_birthday = date(today.year, 3, 1)
+
+    if next_birthday < today:
+        try:
+            next_birthday = date(today.year + 1, birth_date.month, birth_date.day)
+        except ValueError:
+            next_birthday = date(today.year + 1, 3, 1)
+    return (next_birthday - today).days
+
+
+@app.route('/')
+@login_required
+def homepage():
+    return render_template("index.html", events=list_events(), notices=list_notices())
+
+
+@app.route('/homepage')
+def voltar_page():
+    return redirect(url_for("homepage"))
+
+
+@app.route("/membros")
+@login_required
+def membros():
+    today = date.today()
+    members = []
+    for member in list_public_members():
+        age = None
+        birthday_in_days = None
+        if member["data_nascimento"]:
+            try:
+                birth_date = date.fromisoformat(member["data_nascimento"])
+            except ValueError:
+                birth_date = None
+            if birth_date and birth_date <= today:
+                age = today.year - birth_date.year - (
+                    (today.month, today.day) < (birth_date.month, birth_date.day)
+                )
+                birthday_in_days = days_until_birthday(birth_date, today)
+        members.append(
+            {
+                "nome": member["nome"],
+                "foto_perfil": member["foto_perfil"],
+                "bio": member["bio"],
+                "sexo": member["sexo"],
+                "funcao": member["funcao"],
+                "status": member["status"],
+                "cargo": {
+                    "admin": "ADMIN",
+                    "usuario": "USUARIO",
+                    "mestre": "MASTER",
+                }.get(member["papel"], "USUARIO"),
+                "idade": age,
+                "aniversario_em_dias": birthday_in_days,
+            }
+        )
+    return render_template(
+        "membros.html",
+        members=members,
+        PROFILE_STATUSES=PROFILE_STATUSES,
+    )
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if session.get("user_id") is not None and request.method == "GET":
+        return redirect(url_for("homepage"))
+
+    if request.method == "POST":
+        usuario = request.form.get("usuario", "").strip().casefold()
+        senha = request.form.get("senha", "")
+        user = get_user_by_username(usuario)
+
+        if user is None or not check_password_hash(user["senha_hash"], senha):
+            flash("Usuário ou senha incorretos.", "error")
+            return render_template("login.html"), 401
+
+        session.clear()
+        session["user_id"] = user["id"]
+        if request.form.get("lembrar"):
+            session.permanent = True
+        return redirect(url_for("homepage"))
+
+    return render_template("login.html")
+
+
+@app.route("/suporte", methods=["POST"])
+@login_required
+def enviar_suporte():
+    message = request.form.get("message", "").strip()
+    if not message:
+        return jsonify(error="Escreva uma mensagem antes de enviar."), 400
+    if len(message) > 3000:
+        return jsonify(error="A mensagem deve ter no máximo 3000 caracteres."), 400
+
+    try:
+        send_support_email(message, g.current_user)
+    except SupportEmailConfigurationError as error:
+        return jsonify(error=str(error)), 503
+    except (smtplib.SMTPException, OSError):
+        app.logger.exception("Falha ao enviar mensagem para o suporte.")
+        return jsonify(
+            error="Não foi possível enviar agora. Tente novamente mais tarde."
+        ), 502
+
+    return jsonify(message="Mensagem enviada. Obrigado pelo contato.")
+
+
+@app.route("/cadastro-usuario", methods=["GET", "POST"])
+def cadastro_usuario():
+    flash("As contas são criadas por um administrador.", "error")
+    return redirect(url_for("login"))
+
+
+@app.route("/perfil", methods=["GET", "POST"])
+@login_required
+def perfil():
+    if request.method == "POST":
+        nome = request.form.get("nome", "").strip()
+        data_nascimento = request.form.get("data_nascimento", "").strip()
+        sexo = request.form.get("sexo", "").strip()
+        bio = request.form.get("bio", "").strip()
+        funcao = request.form.get("funcao", "").strip()
+        status = request.form.get("status", "").strip()
+        senha_atual = request.form.get("senha_atual", "")
+        nova_senha = request.form.get("nova_senha", "")
+        confirmar_senha = request.form.get("confirmar_senha", "")
+
+        error = None
+        if not nome or len(nome) > 80:
+            error = "Informe seu nome ou apelido (até 80 caracteres)."
+        elif len(bio) > 500:
+            error = "A bio deve ter até 500 caracteres."
+        elif sexo and sexo not in PROFILE_SEXES:
+            error = "Selecione uma opção válida para sexo."
+        elif funcao and funcao not in PROFILE_FUNCTIONS:
+            error = "Selecione uma função válida."
+        elif status not in PROFILE_STATUSES:
+            error = "Selecione um status válido."
+        elif data_nascimento:
+            try:
+                birth_date = date.fromisoformat(data_nascimento)
+            except ValueError:
+                error = "Informe uma data de nascimento válida."
+            else:
+                if birth_date > date.today():
+                    error = "A data de nascimento não pode estar no futuro."
+
+        if error is None and (senha_atual or nova_senha or confirmar_senha):
+            password_hash = get_user_password_hash(g.current_user["id"])
+            if not senha_atual or not password_hash or not check_password_hash(password_hash, senha_atual):
+                error = "A senha atual está incorreta."
+            elif len(nova_senha) < 8 or len(nova_senha) > 128:
+                error = "A nova senha deve ter entre 8 e 128 caracteres."
+            elif nova_senha != confirmar_senha:
+                error = "A confirmação da nova senha não confere."
+
+        picture_upload = request.files.get("foto_perfil")
+        remove_picture = request.form.get("remover_foto") == "on"
+        new_picture = None
+        if error is None and picture_upload and picture_upload.filename:
+            try:
+                new_picture = save_profile_picture(picture_upload, g.current_user["id"])
+            except ValueError as picture_error:
+                error = str(picture_error)
+
+        if error:
+            flash(error, "error")
+            return redirect(url_for("perfil"))
+
+        old_picture = g.current_user["foto_perfil"]
+        if new_picture is not None:
+            picture_value = new_picture
+        elif remove_picture:
+            picture_value = ""
+        else:
+            picture_value = None
+
+        try:
+            updated = update_user_profile(
+                g.current_user["id"],
+                nome,
+                data_nascimento,
+                sexo,
+                bio,
+                funcao,
+                status,
+                foto_perfil=picture_value,
+                senha=nova_senha or None,
+            )
+        except DATABASE_ERRORS:
+            remove_profile_picture(new_picture)
+            raise
+
+        if not updated:
+            remove_profile_picture(new_picture)
+            abort(404)
+        if new_picture is not None or remove_picture:
+            remove_profile_picture(old_picture)
+
+        flash("Perfil atualizado.", "success")
+        return redirect(url_for("perfil"))
+
+    return render_template(
+        "perfil.html",
+        user=g.current_user,
+        PROFILE_FUNCTIONS=PROFILE_FUNCTIONS,
+        PROFILE_STATUSES=PROFILE_STATUSES,
+        PROFILE_SEXES=PROFILE_SEXES,
+        today=date.today().isoformat(),
+    )
+
+
+@app.route("/logout", methods=["POST"])
+@login_required
+def logout():
+    session.clear()
+    flash("Você saiu da sua conta.", "success")
+    return redirect(url_for("login"))
+
+
+@app.route('/cadastro')
+@admin_required
+def cadastro():
+    return render_template("cadastro.html", event=None)
+
+
+@app.route('/enviar-dados', methods=['POST'])
+@admin_required
+def salvarCadastro():
+    values = event_form_values()
+    error = validate_event(values)
+    if error:
+        flash(error, "error")
+        return redirect(url_for("painel_admin"))
+    upload = request.files.get("imagem")
+    imagem = None
+    if upload and upload.filename:
+        try:
+            imagem = save_event_image(upload)
+        except ValueError as image_error:
+            flash(str(image_error), "error")
+            return redirect(url_for("painel_admin"))
+    try:
+        create_event(**values, imagem=imagem or "")
+    except DATABASE_ERRORS:
+        remove_event_image(imagem)
+        raise
+    flash("Evento criado.", "success")
+    return redirect(url_for("painel_admin"))
+
+
+@app.route("/eventos")
+@login_required
+def eventos():
+    return render_template("eventos.html", events=list_events())
+
+
+@app.route("/admin")
+@admin_required
+def painel_admin():
+    return render_template(
+        "admin.html",
+        users=list_users(),
+        events=list_events(),
+        notices=list_notices(),
+        is_master=g.current_user["papel"] == "mestre",
+    )
+
+
+@app.route("/admin/usuarios/criar", methods=["POST"])
+@admin_required
+def criar_usuario_admin():
+    nome = request.form.get("nome", "").strip()
+    usuario = request.form.get("usuario", "").strip().casefold()
+    email = request.form.get("email", "").strip().casefold()
+    senha = request.form.get("senha", "")
+    confirmar_senha = request.form.get("confirmar_senha", "")
+    requested_role = request.form.get("papel", "usuario")
+    papel = requested_role if g.current_user["papel"] == "mestre" else "usuario"
+
+    error = validate_user_fields(nome, usuario, email, senha, confirmar_senha)
+    if error:
+        flash(error, "error")
+    elif papel not in {"usuario", "admin"}:
+        flash("Papel de conta inválido.", "error")
+    else:
+        try:
+            create_user(nome, usuario, email, senha, papel=papel)
+        except INTEGRITY_ERRORS:
+            flash("Esse usuário ou e-mail já está cadastrado.", "error")
+        else:
+            flash("Conta criada.", "success")
+    return redirect(url_for("painel_admin"))
+
+
+@app.route("/admin/usuarios/<int:user_id>/editar", methods=["POST"])
+@admin_required
+def editar_usuario_admin(user_id):
+    target = get_user_by_id(user_id)
+    if target is None:
+        abort(404)
+    is_own_account = target["id"] == g.current_user["id"]
+    if not is_own_account and not can_manage_user(g.current_user, target):
+        abort(403)
+
+    nome = request.form.get("nome", "").strip()
+    usuario = request.form.get("usuario", "").strip().casefold()
+    email = request.form.get("email", "").strip().casefold()
+    senha = request.form.get("senha", "")
+    confirmar_senha = request.form.get("confirmar_senha", "")
+    if not senha and not confirmar_senha:
+        senha = None
+        confirmar_senha = None
+    error = validate_user_fields(nome, usuario, email, senha, confirmar_senha)
+    if error:
+        flash(error, "error")
+    else:
+        try:
+            updated = update_user(user_id, nome, usuario, email, senha)
+        except INTEGRITY_ERRORS:
+            flash("Esse usuário ou e-mail já está em uso.", "error")
+        else:
+            flash("Dados da conta atualizados." if updated else "Conta não encontrada.", "success" if updated else "error")
+    return redirect(url_for("painel_admin"))
+
+
+@app.route("/admin/usuarios/<int:user_id>/papel", methods=["POST"])
+@master_required
+def alterar_papel_usuario(user_id):
+    target = get_user_by_id(user_id)
+    if target is None:
+        abort(404)
+    if target["papel"] == "mestre" or target["id"] == g.current_user["id"]:
+        abort(403)
+    papel = request.form.get("papel", "")
+    if papel not in {"usuario", "admin"}:
+        abort(400)
+    update_user_role(user_id, papel)
+    flash("Permissão atualizada.", "success")
+    return redirect(url_for("painel_admin"))
+
+
+@app.route("/admin/usuarios/<int:user_id>/excluir", methods=["POST"])
+@admin_required
+def excluir_usuario_admin(user_id):
+    target = get_user_by_id(user_id)
+    if target is None:
+        abort(404)
+    if not can_manage_user(g.current_user, target):
+        abort(403)
+    if delete_user(user_id):
+        remove_profile_picture(target["foto_perfil"])
+    flash("Conta excluída.", "success")
+    return redirect(url_for("painel_admin"))
+
+
+@app.route("/admin/eventos/<int:event_id>/editar", methods=["GET", "POST"])
+@admin_required
+def editar_evento_admin(event_id):
+    event = get_event(event_id)
+    if event is None:
+        abort(404)
+    if request.method == "POST":
+        values = event_form_values()
+        error = validate_event(values)
+        if error:
+            flash(error, "error")
+            invalid_event = dict(event)
+            invalid_event.update(values)
+            return render_template("cadastro.html", event=invalid_event), 400
+        upload = request.files.get("imagem")
+        new_image = None
+        if upload and upload.filename:
+            try:
+                new_image = save_event_image(upload)
+            except ValueError as image_error:
+                flash(str(image_error), "error")
+                invalid_event = dict(event)
+                invalid_event.update(values)
+                return render_template("cadastro.html", event=invalid_event), 400
+
+        if new_image:
+            imagem = new_image
+        elif request.form.get("remover_imagem") == "on":
+            imagem = ""
+        else:
+            imagem = event["imagem"]
+
+        try:
+            updated = update_event(event_id, **values, imagem=imagem)
+        except DATABASE_ERRORS:
+            remove_event_image(new_image)
+            raise
+        if not updated:
+            remove_event_image(new_image)
+            abort(404)
+        if new_image or not imagem:
+            remove_event_image(event["imagem"])
+        flash("Evento atualizado.", "success")
+        return redirect(url_for("painel_admin"))
+    return render_template("cadastro.html", event=event)
+
+
+@app.route("/admin/eventos/<int:event_id>/excluir", methods=["POST"])
+@admin_required
+def excluir_evento_admin(event_id):
+    event = get_event(event_id)
+    if event is None:
+        abort(404)
+    if not delete_event(event_id):
+        abort(404)
+    remove_event_image(event["imagem"])
+    flash("Evento excluído.", "success")
+    return redirect(url_for("painel_admin"))
+
+
+@app.route("/admin/avisos/criar", methods=["POST"])
+@admin_required
+def criar_aviso_admin():
+    titulo = request.form.get("titulo", "").strip()
+    mensagem = request.form.get("mensagem", "").strip()
+    data = request.form.get("data", "").strip()
+    if not titulo or len(titulo) > 100:
+        flash("Informe o título do aviso (até 100 caracteres).", "error")
+    elif not mensagem or len(mensagem) > 1000:
+        flash("Informe a mensagem do aviso (até 1000 caracteres).", "error")
+    elif not data:
+        flash("Informe a data do aviso.", "error")
+    else:
+        create_notice(titulo, mensagem, data)
+        flash("Aviso publicado.", "success")
+    return redirect(url_for("painel_admin"))
+
+
+@app.route("/admin/avisos/<int:notice_id>/editar", methods=["POST"])
+@admin_required
+def editar_aviso_admin(notice_id):
+    notice = get_notice(notice_id)
+    if notice is None:
+        abort(404)
+    titulo = request.form.get("titulo", "").strip()
+    mensagem = request.form.get("mensagem", "").strip()
+    data = request.form.get("data", "").strip()
+    if not titulo or len(titulo) > 100:
+        flash("Informe o título do aviso (até 100 caracteres).", "error")
+    elif not mensagem or len(mensagem) > 1000:
+        flash("Informe a mensagem do aviso (até 1000 caracteres).", "error")
+    elif not data:
+        flash("Informe a data do aviso.", "error")
+    else:
+        updated = update_notice(notice_id, titulo, mensagem, data)
+        if not updated:
+            abort(404)
+        flash("Aviso atualizado.", "success")
+    return redirect(url_for("painel_admin"))
+
+
+@app.route("/admin/avisos/<int:notice_id>/excluir", methods=["POST"])
+@admin_required
+def excluir_aviso_admin(notice_id):
+    if get_notice(notice_id) is None or not delete_notice(notice_id):
+        abort(404)
+    flash("Aviso excluído.", "success")
+    return redirect(url_for("painel_admin"))
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 1 and sys.argv[1] == "create-master":
+        create_master_from_terminal()
+    else:
+        app.run(debug=os.environ.get("FLASK_DEBUG") == "1")

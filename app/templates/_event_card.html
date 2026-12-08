@@ -1,0 +1,43 @@
+<article class="event-card">
+    {% if event["imagem"] %}
+        <img
+            class="event-card__image"
+            src="{{ uploaded_image_url('events', event['imagem']) }}"
+            alt="Imagem do evento {{ event['nome'] }}"
+        >
+    {% else %}
+        <div class="event-card__visual event-card__visual--empty" aria-hidden="true">
+            <i class="bi bi-calendar-event"></i>
+        </div>
+    {% endif %}
+    <div class="event-card__body">
+        <span class="event-card__type"><i class="bi bi-bookmark-fill" aria-hidden="true"></i>{{ event["tipo"] }}</span>
+        <h2>{{ event["nome"] }}</h2>
+        <div class="event-card__meta">
+            <p><i class="bi bi-geo-alt" aria-hidden="true"></i><span>{{ event["local"] }}</span></p>
+            <p><i class="bi bi-calendar3" aria-hidden="true"></i><time datetime="{{ event['data'] }}">{{ event["data"].replace("T", " ") }}</time></p>
+        </div>
+        {% if event["resumo"] %}
+            <button
+                class="event-card__summary-button"
+                type="button"
+                data-event-summary-open="event-summary-{{ event['id'] }}"
+            >
+                <span>Ver resumo</span>
+                <i class="bi bi-arrow-up-right" aria-hidden="true"></i>
+            </button>
+            <dialog class="event-summary-dialog" id="event-summary-{{ event['id'] }}" aria-labelledby="event-summary-title-{{ event['id'] }}">
+                <div class="event-summary-dialog__panel">
+                    <form method="dialog">
+                        <button class="event-summary-dialog__close" aria-label="Fechar resumo">
+                            <i class="bi bi-x-lg" aria-hidden="true"></i>
+                        </button>
+                    </form>
+                    <span class="event-summary-dialog__eyebrow"><i class="bi bi-journal-text" aria-hidden="true"></i> Resumo do evento</span>
+                    <h2 id="event-summary-title-{{ event['id'] }}">{{ event["nome"] }}</h2>
+                    <p>{{ event["resumo"] }}</p>
+                </div>
+            </dialog>
+        {% endif %}
+    </div>
+</article>

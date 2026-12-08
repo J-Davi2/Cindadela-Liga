@@ -1,0 +1,231 @@
+/* geral */
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    font-family: Arial, Helvetica, sans-serif;
+}
+
+body {
+    color: #a7a4a4;
+    background-color: #030101;
+    justify-content: center;
+    align-items: center;
+    display: flex;
+    min-height: 100vh;
+    background-image: url(../assets/batmanLogo.jpg);
+    background-size: cover;
+    background-repeat: no-repeat;
+    background-position: center;
+    flex-direction: column;
+}
+
+a {
+    color: #a7a4a4;
+}
+
+/* Principal */
+
+header .container-title p img{
+    width: 100px;
+    border-radius: 10px;    
+    box-shadow: 0 6px 20px #ab1114;
+
+}
+
+
+header .container-title p{
+
+    position: fixed;
+    top: 0;
+    left: 0;
+    margin-top: 20px;
+    margin-left: 20px;
+    width: 100%;
+
+}
+
+.container main {
+    width: min(420px, calc(100vw - 32px));
+    background-color: #ffffff6c;
+    border: 3px solid #493434;
+    color: #fff;
+    margin: 10px 10px;
+    padding: 30px 40px;
+    border-radius: 40px 5px;
+    
+}
+
+.container h1 {
+    text-align: center;
+    font-size: 45px;
+    color: #472b2b;
+}
+
+/* Parte do Formulario */
+
+.container .box-form {
+    width: 100%;
+    height: 50px;
+    margin: 25px 0;
+}
+
+.container .box-form input{
+    width: 100%;
+    height: 100%;
+    background: transparent;
+    backdrop-filter: blur(20px);
+    padding: 20px 45px 20px 20px;
+    border: 2px solid #472b2b;
+    outline: none;
+    border-radius: 20px 2px;
+    font-size: 15px;
+}
+
+.container .box-form input::placeholder{
+    color: #2b2a2a;
+}
+
+/* Parte da checkbox e do link */
+
+.lembrar-de-mim {
+    display: flex;
+    align-items: center; 
+    font-size: 13px;
+    justify-content: space-between;
+    margin-top: -20px;
+}
+
+.lembrar-de-mim label {
+    display: flex; 
+    align-items: center;
+    color: #3d3b3b;
+}
+
+.lembrar-de-mim label input {
+    margin: 5px;
+}
+
+.lembrar-de-mim a{
+    text-decoration: none; 
+    transition: .5s;
+    color: #3d3b3b;
+}
+
+.lembrar-de-mim a:hover {
+    color: #fff;
+    text-decoration: underline;
+}
+
+/* button */
+
+.container button{
+    width: 100%;
+    height: 40px;
+    border: none;
+    outline: none;
+    border-radius: 10px;
+    cursor: pointer;
+    margin-top: 15px;
+    box-shadow: 0 0 10px #1f1e1e;
+    font-size: 16px;
+    font-weight: 600;
+    transition: .5s;
+}
+
+.container button:hover {
+    background: #472b2b;
+}
+
+/* Parte do Cadastro */
+
+.cadastrar {
+    font-size: 14px;
+    text-align: center;
+    margin-top: 15px;
+}
+
+.cadastrar label a{
+    text-decoration: none;
+    color: #3d3b3b;
+    transition: .5s;
+
+}
+
+.cadastrar label a:hover {
+    color: #fff;
+    text-decoration: underline;
+}
+
+.cadastrar a {
+    color: #3d3b3b;
+    text-decoration: none;
+}
+
+.cadastrar a:hover {
+    color: #fff;
+    text-decoration: underline;
+}
+
+.message {
+    margin: 12px 0;
+    padding: 10px;
+    border-radius: 6px;
+    color: #261b1b;
+    text-align: center;
+}
+
+.message.error {
+    background: #f2b8b8;
+}
+
+.message.success {
+    background: #bde8c5;
+}
+
+.account-details {
+    margin: 24px 0;
+    color: #2b2a2a;
+    line-height: 1.8;
+    overflow-wrap: anywhere;
+}
+
+.account-details strong {
+    color: #472b2b;
+}
+
+.account-page .btn-enviar {
+    width: 100%;
+}
+
+footer {
+
+    text-align: center;
+    width: 100%;
+    padding: 24px 0;
+
+}
+
+/* Responsividade */
+
+@media screen and (min-width: 200px) and (max-width: 320px){
+    .container {
+        width: calc(100vw - 24px);
+    }
+
+    .container main {
+        width: calc(100vw - 32px);
+        padding: 24px;
+    }
+
+    .lembrar-de-mim {
+        flex-direction: column;
+    }
+    
+    .lembrar-de-mim label,
+    .lembrar-de-mim a {
+        margin-bottom: 5px;
+    }
+
+}

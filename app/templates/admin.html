@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" href="{{ url_for('static', filename='assets/favicon1.png') }}" type="image/png">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
+    <script src="{{ url_for('static', filename='function/detalhes.js') }}" defer></script>
+    <title>Administração</title>
+</head>
+<body>
+    <header class="header">
+        <div class="logo"><a href="{{ url_for('homepage') }}"><img src="{{ url_for('static', filename='assets/logo3.png') }}" alt="Liga da Injustiça"></a></div>
+        <meu-nav profile-url="{{ url_for('perfil') }}"></meu-nav>
+        <div class="account-actions">
+            <details class="settings-menu">
+                <summary aria-label="Abrir configurações" title="Configurações">
+                    <i class="bi bi-gear-fill" aria-hidden="true"></i>
+                </summary>
+                <div class="settings-popover">
+                    <button type="button" data-support-open>Suporte</button>
+                    <a href="{{ url_for('painel_admin') }}">Admin</a>
+                    <form action="{{ url_for('logout') }}" method="post">
+                        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit">Sair</button>
+                    </form>
+                </div>
+            </details>
+        </div>
+    </header>
+
+    <main class="admin-content">
+        <h1>Painel de administração</h1>
+        {% for category, message in get_flashed_messages(with_categories=true) %}
+            <p class="notice {{ category }}" role="alert">{{ message }}</p>
+        {% endfor %}
+
+        <section class="admin-section admin-section--event-create">
+            <h2>Criar evento</h2>
+            <p>Preencha os dados abaixo. O evento ficará visível para as contas do site.</p>
+            <form class="admin-form admin-form--event" action="{{ url_for('salvarCadastro') }}" method="post" enctype="multipart/form-data">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <label>Nome do evento<input type="text" name="nome" maxlength="100" required></label>
+                <label>Local<input type="text" name="local" maxlength="150" required></label>
+                <label>Tipo
+                    <select name="tipo" required>
+                        <option value="" disabled selected>Selecione...</option>
+                        <option value="lanche">Comida</option>
+                        <option value="resenha">Resenha</option>
+                        <option value="ar-livre">Ar livre</option>
+                        <option value="piscina">Piscina</option>
+                        <option value="filme">Filme dos Crias</option>
+                        <option value="jogar">Jogatina</option>
+                        <option value="manga">Comer manga</option>
+                        <option value="combo">Evento Combo</option>
+                        <option value="liga">Liga Oficial</option>
+                    </select>
+                </label>
+                <label>Data e hora<input type="datetime-local" name="data" required></label>
+                <label class="admin-form__wide">Resumo<textarea name="resumo" rows="3" maxlength="1000"></textarea></label>
+                <label class="admin-form__wide">Imagem do evento (opcional)
+                    <input type="file" name="imagem" accept="image/png,image/jpeg,image/gif,image/webp">
+                    <small>JPG, PNG, GIF ou WebP; até 5 MB.</small>
+                </label>
+                <button class="admin-button" type="submit">Criar evento</button>
+            </form>
+        </section>
+
+        <section class="admin-section admin-section--notice-create">
+            <h2>Criar aviso</h2>
+            <p>Publique uma mensagem que ficará visível na página principal.</p>
+            <form class="admin-form admin-form--event" action="{{ url_for('criar_aviso_admin') }}" method="post">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <label>Título do aviso<input type="text" name="titulo" maxlength="100" required></label>
+                <label>Data e hora<input type="datetime-local" name="data" required></label>
+                <label class="admin-form__wide">Mensagem<textarea name="mensagem" rows="4" maxlength="1000" required></textarea></label>
+                <button class="admin-button" type="submit">Publicar aviso</button>
+            </form>
+        </section>
+
+        <section class="admin-section admin-section--account-create">
+            <h2>Criar conta</h2>
+            <p>As contas só podem ser criadas por administradores. As senhas são armazenadas protegidas.</p>
+            <form class="admin-form" action="{{ url_for('criar_usuario_admin') }}" method="post">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <label>Nome completo<input type="text" name="nome" maxlength="80" required></label>
+                <label>Usuário<input type="text" name="usuario" minlength="3" maxlength="30" pattern="[a-zA-Z0-9_.-]+" required></label>
+                <label>E-mail<input type="email" name="email" maxlength="254" required></label>
+                <label>Senha inicial<input type="password" name="senha" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+                <label>Confirmar senha<input type="password" name="confirmar_senha" minlength="8" maxlength="128" autocomplete="new-password" required></label>
+                {% if is_master %}
+                    <label>Permissão
+                        <select name="papel">
+                            <option value="usuario">Usuário</option>
+                            <option value="admin">Administrador</option>
+                        </select>
+                    </label>
+                {% endif %}
+                <button class="admin-button" type="submit">Criar conta</button>
+            </form>
+        </section>
+
+        <section class="admin-section">
+            <h2>Contas cadastradas</h2>
+            {% if users %}
+                <div class="admin-list account-list">
+                    {% for user in users %}
+                        <article class="admin-card account-card">
+                            <details class="account-details">
+                                <summary>
+                                    <span class="account-summary-name">{{ user["nome"] }}</span>
+                                    <span class="account-role account-role--{{ user['papel'] }}">{{ user["papel"] }}</span>
+                                </summary>
+                                <div class="account-details-content">
+                                    <p><strong>Usuário:</strong> @{{ user["usuario"] }}</p>
+                                    <p><strong>E-mail:</strong> {{ user["email"] }}</p>
+                                    {% if user["papel"] == "mestre" %}
+                                        {% if user["id"] == g.current_user["id"] %}
+                                            <form class="admin-form account-edit-form" action="{{ url_for('editar_usuario_admin', user_id=user['id']) }}" method="post">
+                                                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                                                <label>Nome<input type="text" name="nome" value="{{ user['nome'] }}" maxlength="80" required></label>
+                                                <label>Usuário<input type="text" name="usuario" value="{{ user['usuario'] }}" minlength="3" maxlength="30" pattern="[a-zA-Z0-9_.-]+" required></label>
+                                                <label>E-mail<input type="email" name="email" value="{{ user['email'] }}" maxlength="254" required></label>
+                                                <label>Nova senha (opcional)<input type="password" name="senha" minlength="8" maxlength="128" autocomplete="new-password"></label>
+                                                <label>Confirmar nova senha<input type="password" name="confirmar_senha" minlength="8" maxlength="128" autocomplete="new-password"></label>
+                                                <button class="admin-button" type="submit">Salvar alterações</button>
+                                            </form>
+                                        {% else %}
+                                            <p class="account-note">Conta administradora mestre.</p>
+                                        {% endif %}
+                                    {% elif user["id"] == g.current_user["id"] %}
+                                        <form class="admin-form account-edit-form" action="{{ url_for('editar_usuario_admin', user_id=user['id']) }}" method="post">
+                                            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                                            <label>Nome<input type="text" name="nome" value="{{ user['nome'] }}" maxlength="80" required></label>
+                                            <label>Usuário<input type="text" name="usuario" value="{{ user['usuario'] }}" minlength="3" maxlength="30" pattern="[a-zA-Z0-9_.-]+" required></label>
+                                            <label>E-mail<input type="email" name="email" value="{{ user['email'] }}" maxlength="254" required></label>
+                                            <label>Nova senha (opcional)<input type="password" name="senha" minlength="8" maxlength="128" autocomplete="new-password"></label>
+                                            <label>Confirmar nova senha<input type="password" name="confirmar_senha" minlength="8" maxlength="128" autocomplete="new-password"></label>
+                                            <button class="admin-button" type="submit">Salvar alterações</button>
+                                        </form>
+                                    {% elif is_master or user["papel"] == "usuario" %}
+                                        <form class="admin-form account-edit-form" action="{{ url_for('editar_usuario_admin', user_id=user['id']) }}" method="post">
+                                            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                                            <label>Nome<input type="text" name="nome" value="{{ user['nome'] }}" maxlength="80" required></label>
+                                            <label>Usuário<input type="text" name="usuario" value="{{ user['usuario'] }}" minlength="3" maxlength="30" pattern="[a-zA-Z0-9_.-]+" required></label>
+                                            <label>E-mail<input type="email" name="email" value="{{ user['email'] }}" maxlength="254" required></label>
+                                            <label>Nova senha (opcional)<input type="password" name="senha" minlength="8" maxlength="128" autocomplete="new-password"></label>
+                                            <label>Confirmar nova senha<input type="password" name="confirmar_senha" minlength="8" maxlength="128" autocomplete="new-password"></label>
+                                            <button class="admin-button" type="submit">Salvar alterações</button>
+                                        </form>
+                                        {% if is_master %}
+                                            <form class="inline-form account-role-form" action="{{ url_for('alterar_papel_usuario', user_id=user['id']) }}" method="post">
+                                                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                                                <label>Permissão
+                                                    <select name="papel">
+                                                        <option value="usuario" {{ "selected" if user["papel"] == "usuario" else "" }}>Usuário</option>
+                                                        <option value="admin" {{ "selected" if user["papel"] == "admin" else "" }}>Administrador</option>
+                                                    </select>
+                                                </label>
+                                                <button class="admin-button" type="submit">Alterar permissão</button>
+                                            </form>
+                                        {% endif %}
+                                        <form class="account-delete-form" action="{{ url_for('excluir_usuario_admin', user_id=user['id']) }}" method="post" onsubmit="return confirm('Excluir esta conta?');">
+                                            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                                            <button class="admin-button danger" type="submit">Excluir conta</button>
+                                        </form>
+                                    {% else %}
+                                        <p class="account-note">Administradores podem gerenciar contas de usuários, mas não outras contas de admin.</p>
+                                    {% endif %}
+                                </div>
+                            </details>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <p>Nenhuma conta cadastrada.</p>
+            {% endif %}
+        </section>
+
+        <section class="admin-section">
+            <h2>Avisos publicados</h2>
+            {% if notices %}
+                <div class="admin-list">
+                    {% for notice in notices %}
+                        <article class="admin-card account-card">
+                            <details class="account-details">
+                                <summary>
+                                    <span class="account-summary-name">{{ notice["titulo"] }}</span>
+                                    <span class="event-summary-date">{{ notice["data"].replace("T", " ") }}</span>
+                                </summary>
+                                <div class="account-details-content">
+                                    <p>{{ notice["mensagem"] }}</p>
+                                    <form class="admin-form admin-form--event account-edit-form" action="{{ url_for('editar_aviso_admin', notice_id=notice['id']) }}" method="post">
+                                        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                                        <label>Título do aviso<input type="text" name="titulo" value="{{ notice['titulo'] }}" maxlength="100" required></label>
+                                        <label>Data e hora<input type="datetime-local" name="data" value="{{ notice['data'] }}" required></label>
+                                        <label class="admin-form__wide">Mensagem<textarea name="mensagem" rows="4" maxlength="1000" required>{{ notice["mensagem"] }}</textarea></label>
+                                        <button class="admin-button" type="submit">Salvar alterações</button>
+                                    </form>
+                                    <form class="account-delete-form" action="{{ url_for('excluir_aviso_admin', notice_id=notice['id']) }}" method="post" onsubmit="return confirm('Excluir este aviso?');">
+                                        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                                        <button class="admin-button danger" type="submit">Excluir aviso</button>
+                                    </form>
+                                </div>
+                            </details>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <p>Ainda não há avisos publicados.</p>
+            {% endif %}
+        </section>
+
+        <section class="admin-section">
+            <h2>Eventos</h2>
+            {% if events %}
+                <div class="admin-list event-admin-list">
+                    {% for event in events %}
+                        <article class="admin-card account-card">
+                            <details class="account-details">
+                                <summary>
+                                    <span class="account-summary-name">{{ event["nome"] }}</span>
+                                    <span class="account-role">{{ event["tipo"] }}</span>
+                                    <span class="event-summary-date">{{ event["data"].replace("T", " ") }}</span>
+                                </summary>
+                                <div class="account-details-content">
+                                    <p><strong>Local:</strong> {{ event["local"] }}</p>
+                                    <p><strong>Data:</strong> {{ event["data"].replace("T", " ") }}</p>
+                                    {% if event["resumo"] %}
+                                        <p><strong>Resumo:</strong> {{ event["resumo"] }}</p>
+                                    {% endif %}
+                                    {% if event["imagem"] %}
+                                        <img
+                                            class="admin-event-image"
+                                            src="{{ uploaded_image_url('events', event['imagem']) }}"
+                                            alt="Imagem do evento {{ event['nome'] }}"
+                                        >
+                                    {% endif %}
+                                    <form class="admin-form admin-form--event account-edit-form" action="{{ url_for('editar_evento_admin', event_id=event['id']) }}" method="post" enctype="multipart/form-data">
+                                        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                                        <label>Nome do evento<input type="text" name="nome" value="{{ event['nome'] }}" maxlength="100" required></label>
+                                        <label>Local<input type="text" name="local" value="{{ event['local'] }}" maxlength="150" required></label>
+                                        <label>Tipo
+                                            <select name="tipo" required>
+                                                <option value="lanche" {{ "selected" if event["tipo"] == "lanche" else "" }}>Comida</option>
+                                                <option value="resenha" {{ "selected" if event["tipo"] == "resenha" else "" }}>Resenha</option>
+                                                <option value="ar-livre" {{ "selected" if event["tipo"] == "ar-livre" else "" }}>Ar livre</option>
+                                                <option value="piscina" {{ "selected" if event["tipo"] == "piscina" else "" }}>Piscina</option>
+                                                <option value="filme" {{ "selected" if event["tipo"] == "filme" else "" }}>Filme dos Crias</option>
+                                                <option value="jogar" {{ "selected" if event["tipo"] == "jogar" else "" }}>Jogatina</option>
+                                                <option value="manga" {{ "selected" if event["tipo"] == "manga" else "" }}>Comer manga</option>
+                                                <option value="combo" {{ "selected" if event["tipo"] == "combo" else "" }}>Evento Combo</option>
+                                                <option value="liga" {{ "selected" if event["tipo"] == "liga" else "" }}>Liga Oficial</option>
+                                                {% if event["tipo"] not in ["lanche", "resenha", "ar-livre", "piscina", "filme", "jogar", "manga", "combo", "liga"] %}
+                                                    <option value="{{ event['tipo'] }}" selected>{{ event["tipo"] }}</option>
+                                                {% endif %}
+                                            </select>
+                                        </label>
+                                        <label>Data e hora<input type="datetime-local" name="data" value="{{ event['data'] }}" required></label>
+                                        <label class="admin-form__wide">Resumo<textarea name="resumo" rows="3" maxlength="1000">{{ event["resumo"] }}</textarea></label>
+                                        <label class="admin-form__wide">Trocar imagem (opcional)
+                                            <input type="file" name="imagem" accept="image/png,image/jpeg,image/gif,image/webp">
+                                            <small>JPG, PNG, GIF ou WebP; até 5 MB.</small>
+                                        </label>
+                                        {% if event["imagem"] %}
+                                            <label class="admin-form__wide">
+                                                <input type="checkbox" name="remover_imagem">
+                                                Remover imagem atual
+                                            </label>
+                                        {% endif %}
+                                        <button class="admin-button" type="submit">Salvar alterações</button>
+                                    </form>
+                                    <form class="account-delete-form" action="{{ url_for('excluir_evento_admin', event_id=event['id']) }}" method="post" onsubmit="return confirm('Excluir este evento?');">
+                                        <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                                        <button class="admin-button danger" type="submit">Excluir evento</button>
+                                    </form>
+                                </div>
+                            </details>
+                        </article>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <p>Ainda não há eventos cadastrados.</p>
+            {% endif %}
+        </section>
+    </main>
+    <meu-rodape></meu-rodape>
+    {% include "_support_dialog.html" %}
+</body>
+</html>
