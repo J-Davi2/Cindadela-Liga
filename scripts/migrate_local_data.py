@@ -6,6 +6,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from app.database.auth import DATABASE_PATH, DATABASE_URL, init_auth_db
+from app.database.system import init_system_db
 from app.storage import save_image
 
 
@@ -36,8 +37,15 @@ def migrate_local_data():
         raise FileNotFoundError(f"Banco SQLite não encontrado: {DATABASE_PATH}")
 
     init_auth_db()
+    init_system_db()
     with sqlite3.connect(DATABASE_PATH) as local_connection:
         local_connection.row_factory = sqlite3.Row
+        local_tables = {
+            row["name"]
+            for row in local_connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
         users = _read_rows(
             local_connection,
             """
@@ -54,9 +62,56 @@ def migrate_local_data():
             local_connection,
             "SELECT id, titulo, mensagem, data FROM avisos",
         )
+        challenges = (
+            _read_rows(
+                local_connection,
+                """
+                SELECT id, titulo, descricao, pontos, criado_por, criado_em
+                FROM sistema_desafios
+                """,
+            )
+            if "sistema_desafios" in local_tables
+            else []
+        )
+        polls = (
+            _read_rows(
+                local_connection,
+                "SELECT id, evento_id, aviso_id, pergunta FROM enquetes",
+            )
+            if "enquetes" in local_tables
+            else []
+        )
+        poll_options = (
+            _read_rows(
+                local_connection,
+                """
+                SELECT id, enquete_id, texto, posicao
+                FROM enquete_opcoes
+                """,
+            )
+            if "enquete_opcoes" in local_tables
+            else []
+        )
+        poll_votes = (
+            _read_rows(
+                local_connection,
+                """
+                SELECT enquete_id, opcao_id, usuario_id
+                FROM enquete_votos
+                """,
+            )
+            if "enquete_votos" in local_tables
+            else []
+        )
 
     with psycopg.connect(DATABASE_URL, row_factory=dict_row) as remote_connection:
-        for table in ("usuarios", "eventos", "avisos"):
+        for table in (
+            "usuarios",
+            "eventos",
+            "avisos",
+            "sistema_desafios",
+            "enquetes",
+        ):
             exists = remote_connection.execute(
                 f"SELECT EXISTS (SELECT 1 FROM {table} LIMIT 1)"
             ).fetchone()["exists"]
@@ -87,6 +142,16 @@ def migrate_local_data():
                 tuple(event),
             )
 
+        for challenge in challenges:
+            remote_connection.execute(
+                """
+                INSERT INTO sistema_desafios
+                    (id, titulo, descricao, pontos, criado_por, criado_em)
+                VALUES (%s, %s, %s, %s, %s, %s)
+                """,
+                tuple(challenge),
+            )
+
         for notice in notices:
             remote_connection.execute(
                 """
@@ -96,7 +161,41 @@ def migrate_local_data():
                 tuple(notice),
             )
 
-        tables = (("usuarios", users), ("eventos", events), ("avisos", notices))
+        for poll in polls:
+            remote_connection.execute(
+                """
+                INSERT INTO enquetes (id, evento_id, aviso_id, pergunta)
+                VALUES (%s, %s, %s, %s)
+                """,
+                tuple(poll),
+            )
+
+        for option in poll_options:
+            remote_connection.execute(
+                """
+                INSERT INTO enquete_opcoes (id, enquete_id, texto, posicao)
+                VALUES (%s, %s, %s, %s)
+                """,
+                tuple(option),
+            )
+
+        for vote in poll_votes:
+            remote_connection.execute(
+                """
+                INSERT INTO enquete_votos (enquete_id, opcao_id, usuario_id)
+                VALUES (%s, %s, %s)
+                """,
+                tuple(vote),
+            )
+
+        tables = (
+            ("usuarios", users),
+            ("eventos", events),
+            ("avisos", notices),
+            ("sistema_desafios", challenges),
+            ("enquetes", polls),
+            ("enquete_opcoes", poll_options),
+        )
         for table, rows in tables:
             if rows:
                 remote_connection.execute(
@@ -106,7 +205,8 @@ def migrate_local_data():
 
     print(
         f"Migração concluída: {len(users)} contas, {len(events)} eventos e "
-        f"{len(notices)} avisos."
+        f"{len(notices)} avisos, {len(challenges)} desafios, {len(polls)} "
+        f"enquetes, {len(poll_options)} opções e {len(poll_votes)} votos."
     )
 
 

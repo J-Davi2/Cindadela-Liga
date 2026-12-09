@@ -3,13 +3,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <link rel="icon" href="{{ url_for('static', filename='assets/favicon1.png') }}" type="image/png">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
     <script src="{{ url_for('static', filename='function/detalhes.js') }}" defer></script>
     <title>Administração</title>
 </head>
-<body>
+<body data-system-notifications="{{ 'true' if session.get('user_id') else 'false' }}">
     <header class="header">
         <div class="logo"><a href="{{ url_for('homepage') }}"><img src="{{ url_for('static', filename='assets/logo3.png') }}" alt="Liga da Injustiça"></a></div>
         <meu-nav profile-url="{{ url_for('perfil') }}"></meu-nav>
@@ -66,6 +67,65 @@
                 {% with poll=None %}{% include "_poll_fields.html" %}{% endwith %}
                 <button class="admin-button" type="submit">Criar evento</button>
             </form>
+        </section>
+
+        <section class="admin-section system-admin-section">
+            <header class="system-admin-heading">
+                <div>
+                    <span class="system-eyebrow">MISSÕES E PONTUAÇÃO</span>
+                    <h2>Sistema</h2>
+                </div>
+                <span class="system-admin-state{% if system_enabled %} is-active{% endif %}">
+                    {{ "Ativado" if system_enabled else "Desativado" }}
+                </span>
+            </header>
+            <p>Cadastre desafios revisados pelo grupo. Cada desafio fica automaticamente disponível para os próximos sorteios; não é preciso ativá-lo. Os sorteios acontecem às quartas e aos sábados, e a missão sorteada vence às 23h59. A prova fica no WhatsApp e duas pessoas confirmam aqui.</p>
+            <p class="system-safety-note"><i class="bi bi-shield-check" aria-hidden="true"></i> Mantenha as missões seguras e respeitosas. Interações com outras pessoas exigem consentimento; nunca peça para filmar alguém sem autorização.</p>
+
+            <form class="inline-form system-toggle-form" action="{{ url_for('alterar_estado_sistema') }}" method="post">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="enabled" value="{{ '0' if system_enabled else '1' }}">
+                <button class="admin-button{% if system_enabled %} danger{% endif %}" type="submit">
+                    {{ "Desativar sorteios" if system_enabled else "Ativar sistema" }}
+                </button>
+                <a class="system-admin-link" href="{{ url_for('sistema') }}">Ver página do Sistema</a>
+            </form>
+
+            {% if show_system_test and system_enabled %}
+                <form class="system-test-form" action="{{ url_for('sortear_desafio_teste') }}" method="post">
+                    <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                    <button class="admin-button" type="submit">Gerar sorteio de teste agora</button>
+                    <small>Disponível apenas no ambiente local; testes não somam pontos.</small>
+                </form>
+            {% endif %}
+
+            <form class="admin-form system-challenge-form" action="{{ url_for('criar_desafio_sistema') }}" method="post">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                <label>Título do desafio<input type="text" name="title" maxlength="100" placeholder="Ex.: NPC bugado" required></label>
+                <label>Pontos de XP<input type="number" name="points" min="1" max="100" value="10" required></label>
+                <label class="admin-form__wide">Missão e regras<textarea name="description" rows="4" maxlength="1000" placeholder="Explique o que fazer, como comprovar no WhatsApp e os limites da missão." required></textarea></label>
+                <button class="admin-button" type="submit">Adicionar ao banco de desafios</button>
+            </form>
+
+            <div class="system-challenge-bank">
+                <h3>Banco de desafios</h3>
+                {% if system_challenges %}
+                    <div class="admin-list">
+                        {% for challenge in system_challenges %}
+                            <article class="admin-card system-challenge-item">
+                                <div>
+                                    <span class="system-challenge-item__status">Disponível nos próximos sorteios</span>
+                                    <h4>{{ challenge["titulo"] }}</h4>
+                                    <p>{{ challenge["descricao"] }}</p>
+                                    <span class="system-challenge-item__points">{{ challenge["pontos"] }} XP</span>
+                                </div>
+                            </article>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <p>O banco ainda está vazio. Adicione alguns desafios antes de ativar o sistema.</p>
+                {% endif %}
+            </div>
         </section>
 
         <section class="admin-section admin-section--notice-create">

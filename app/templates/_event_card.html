@@ -1,4 +1,4 @@
-<article class="event-card">
+<article class="event-card" data-event-card>
     {% if event["imagem"] %}
         <img
             class="event-card__image"
@@ -17,6 +17,15 @@
             <p><i class="bi bi-geo-alt" aria-hidden="true"></i><span>{{ event["local"] }}</span></p>
             <p><i class="bi bi-calendar3" aria-hidden="true"></i><time datetime="{{ event['data'] }}">{{ event["data"].replace("T", " ") }}</time></p>
         </div>
+        <p class="event-card__countdown">
+            <i class="bi bi-hourglass-split" aria-hidden="true"></i>
+            <span
+                data-event-countdown
+                data-event-date="{{ event['data'].replace(' ', 'T') }}"
+                role="timer"
+                aria-live="off"
+            >Contagem até o evento</span>
+        </p>
         {% if event["resumo"] %}
             <button
                 class="event-card__summary-button"

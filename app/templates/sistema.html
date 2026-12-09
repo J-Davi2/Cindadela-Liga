@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <link rel="icon" href="{{ url_for('static', filename='assets/favicon1.png') }}" type="image/png">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.13.1/font/bootstrap-icons.min.css">
+    <script src="{{ url_for('static', filename='function/detalhes.js') }}" defer></script>
+    <title>Sistema da Liga</title>
+</head>
+<body data-system-notifications="true" data-system-page="true" data-system-enabled="{{ 'true' if system_enabled else 'false' }}">
+    <header class="header">
+        <div class="logo"><a href="{{ url_for('homepage') }}"><img src="{{ url_for('static', filename='assets/logo3.png') }}" alt="Liga da Injustiça"></a></div>
+        <meu-nav {% if session.get('user_id') %}profile-url="{{ url_for('perfil') }}"{% endif %}></meu-nav>
+        <div class="account-actions">
+            {% if session.get('user_id') %}
+                <details class="settings-menu">
+                    <summary aria-label="Abrir configurações" title="Configurações">
+                        <i class="bi bi-gear-fill" aria-hidden="true"></i>
+                    </summary>
+                    <div class="settings-popover">
+                        <button type="button" data-support-open>Suporte</button>
+                        {% if g.current_user and g.current_user['papel'] in ['admin', 'mestre'] %}
+                            <a href="{{ url_for('painel_admin') }}">Admin</a>
+                        {% endif %}
+                        <form action="{{ url_for('logout') }}" method="post">
+                            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                            <button type="submit">Sair</button>
+                        </form>
+                    </div>
+                </details>
+            {% endif %}
+        </div>
+    </header>
+
+    <main class="system-page">
+        {% for category, message in get_flashed_messages(with_categories=true) %}
+            <p class="notice {{ category }}" role="alert">{{ message }}</p>
+        {% endfor %}
+
+        <section class="system-hero">
+            <div class="system-hero__icon" aria-hidden="true"><i class="bi bi-lightning-charge-fill"></i></div>
+            <div>
+                <span class="system-eyebrow">MISSÕES DA LIGA</span>
+                <h1>O Sistema</h1>
+                <p>Desafios, confirmações e pontos. A resenha agora tem ranking.</p>
+            </div>
+            {% if system_enabled %}
+                <button class="system-sound-toggle" type="button" data-system-sound-toggle aria-pressed="false">
+                    <i class="bi bi-volume-up" aria-hidden="true"></i>
+                    <span>Ativar som</span>
+                </button>
+            {% endif %}
+        </section>
+
+        {% if not system_enabled %}
+            <section class="system-disabled" aria-labelledby="system-disabled-title">
+                <span class="system-disabled__status"><i class="bi bi-pause-circle-fill" aria-hidden="true"></i> MODO DESATIVADO</span>
+                <h2 id="system-disabled-title">O Sistema ainda está se preparando</h2>
+                <p>As missões não estão sendo sorteadas. Quando o grupo estiver pronto, um admin poderá ativar o Sistema.</p>
+                <div class="system-disabled__schedule">
+                    <span><i class="bi bi-calendar-week" aria-hidden="true"></i> Quartas e sábados</span>
+                    <span><i class="bi bi-alarm" aria-hidden="true"></i> Sorteios pela manhã</span>
+                    <span><i class="bi bi-patch-check" aria-hidden="true"></i> Duas confirmações</span>
+                </div>
+            </section>
+        {% else %}
+            <div class="system-layout">
+                <section class="system-panel system-panel--missions" aria-labelledby="system-missions-title">
+                    <header class="system-panel__heading">
+                        <div>
+                            <span class="system-eyebrow">RODADA ATUAL</span>
+                            <h2 id="system-missions-title">Missões sorteadas</h2>
+                        </div>
+                        <span class="system-panel__count">{{ assignments|length }} na semana</span>
+                    </header>
+                    <p class="system-panel__intro">Os desafios aparecem para todo mundo no horário sorteado. A prova fica no WhatsApp; as confirmações e os pontos, aqui.</p>
+
+                    <div class="system-assignment-list" data-system-feed data-assignment-signature="{{ assignment_signature }}">
+                        {% for assignment in assignments %}
+                            {% set confirmed_by_me = assignment["confirmations"]|selectattr("user_id", "equalto", current_user_id)|list|length > 0 %}
+                            <article class="system-assignment system-assignment--{{ assignment['status'] }}">
+                                <header class="system-assignment__header">
+                                    <div class="system-player-avatar">
+                                        {% if assignment["participante_foto_url"] %}
+                                            <img src="{{ assignment['participante_foto_url'] }}" alt="">
+                                        {% else %}
+                                            <i class="bi bi-person-fill" aria-hidden="true"></i>
+                                        {% endif %}
+                                    </div>
+                                    <div class="system-assignment__player">
+                                        <span class="system-assignment__date">{{ assignment["data_sorteio_formatada"] }}</span>
+                                        <h3>{{ assignment["participante_nome"] }}</h3>
+                                    </div>
+                                    <span class="system-status system-status--{{ assignment['status'] }}">
+                                        {% if assignment["status"] == "ativo" %}Não concluído
+                                        {% elif assignment["status"] == "comprovado" %}Aguardando confirmações
+                                        {% elif assignment["status"] == "concluido" %}Concluído
+                                        {% else %}Prazo encerrado{% endif %}
+                                    </span>
+                                </header>
+                                <div class="system-assignment__body">
+                                    {% if assignment["eh_teste"] %}
+                                        <span class="system-test-label">SORTEIO DE TESTE — NÃO VALE PONTOS</span>
+                                    {% endif %}
+                                    <h4>{{ assignment["titulo"] }}</h4>
+                                    <p>{{ assignment["descricao"] }}</p>
+                                    <div class="system-assignment__details">
+                                        <span><i class="bi bi-star-fill" aria-hidden="true"></i> {{ assignment["pontos"] }} XP</span>
+                                        <span><i class="bi bi-clock" aria-hidden="true"></i> Até {{ assignment["prazo_em"][11:16] }}</span>
+                                        <span><i class="bi bi-people" aria-hidden="true"></i> {{ assignment["confirmation_count"] }}/2 confirmações</span>
+                                    </div>
+                                    {% if assignment["confirmations"] %}
+                                        <div class="system-confirmations">
+                                            {% for confirmation in assignment["confirmations"] %}
+                                                <span>
+                                                    <i class="bi bi-check-circle-fill" aria-hidden="true"></i>
+                                                    {{ confirmation["name"] }}
+                                                </span>
+                                            {% endfor %}
+                                        </div>
+                                    {% endif %}
+                                    {% if assignment["usuario_id"] == current_user_id and assignment["status"] == "ativo" %}
+                                        <p class="system-assignment__note">Quando concluir, marque aqui. O grupo confere a prova no WhatsApp e confirma a conclusão no Sistema.</p>
+                                        <form action="{{ url_for('concluir_designacao_sistema', assignment_id=assignment['id']) }}" method="post">
+                                            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                                            <button class="system-action-button" type="submit">Marcar desafio como concluído</button>
+                                        </form>
+                                    {% elif assignment["usuario_id"] != current_user_id and assignment["status"] == "comprovado" and assignment["confirmation_count"] < 2 and not confirmed_by_me %}
+                                        <p class="system-assignment__note">Confira a prova compartilhada no WhatsApp antes de confirmar.</p>
+                                        <form action="{{ url_for('confirmar_designacao_sistema', assignment_id=assignment['id']) }}" method="post">
+                                            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                                            <button class="system-action-button system-action-button--confirm" type="submit">Confirmar conclusão</button>
+                                        </form>
+                                    {% elif confirmed_by_me %}
+                                        <p class="system-assignment__note">Você já confirmou esta missão.</p>
+                                    {% endif %}
+                                </div>
+                            </article>
+                        {% else %}
+                            <div class="system-empty">
+                                <i class="bi bi-hourglass-split" aria-hidden="true"></i>
+                                <h3>O próximo desafio pode aparecer a qualquer momento</h3>
+                                <p>Os sorteios acontecem na quarta e no sábado, antes do meio-dia.</p>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </section>
+
+                <aside class="system-panel system-panel--ranking" aria-labelledby="system-ranking-title">
+                    <header class="system-panel__heading">
+                        <div>
+                            <span class="system-eyebrow">CLASSIFICAÇÃO GERAL</span>
+                            <h2 id="system-ranking-title">Ranking</h2>
+                        </div>
+                        <i class="bi bi-trophy-fill system-panel__trophy" aria-hidden="true"></i>
+                    </header>
+                    <ol class="system-ranking">
+                        {% for member in ranking %}
+                            <li class="system-ranking__member{% if member['id'] == current_user_id %} is-current-user{% endif %}">
+                                <span class="system-ranking__position">{{ loop.index }}</span>
+                                <span class="system-player-avatar system-player-avatar--small">
+                                    {% if member["foto_url"] %}
+                                        <img src="{{ member['foto_url'] }}" alt="">
+                                    {% else %}
+                                        <i class="bi bi-person-fill" aria-hidden="true"></i>
+                                    {% endif %}
+                                </span>
+                                <span class="system-ranking__name">{{ member["nome"] }}</span>
+                                <span class="system-ranking__score">{{ member["pontos"] }} <small>XP</small></span>
+                            </li>
+                        {% else %}
+                            <li class="system-empty">Ainda não há pontuação.</li>
+                        {% endfor %}
+                    </ol>
+                    <p class="system-ranking__hint"><i class="bi bi-info-circle" aria-hidden="true"></i> Os pontos entram após duas confirmações diferentes.</p>
+                </aside>
+            </div>
+        {% endif %}
+    </main>
+
+    {% include "_support_dialog.html" %}
+</body>
+</html>

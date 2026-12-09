@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
 
 
     <!-- Font -->
@@ -28,7 +29,7 @@
     <title>Liga da Injustiça</title>
 
 </head>
-<body>
+<body data-system-notifications="{{ 'true' if session.get('user_id') else 'false' }}">
 
     <!-- CABEÇALHO -->
     <header class="header">
@@ -139,13 +140,14 @@
         <section class="event-list">
             <h1>Próximos eventos</h1>
             {% if events %}
-                <div class="event-grid">
+                <div class="event-grid" data-event-grid>
                     {% for event in events %}
                         {% include "_event_card.html" %}
                     {% endfor %}
                 </div>
+                <p data-event-empty hidden>Não há próximos eventos no momento.</p>
             {% else %}
-                <p>Ainda não há eventos cadastrados.</p>
+                <p>Não há próximos eventos no momento.</p>
             {% endif %}
         </section>
 

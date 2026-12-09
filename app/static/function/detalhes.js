@@ -13,7 +13,7 @@ class MeuNav extends HTMLElement {
             <nav id="site-navigation" aria-label="Navegação principal">
                 <a href="/homepage">Inicio</a>
                 <a href="/membros">Membros</a>
-                <a href="/galeria">Galeria</a>
+                <a href="/sistema">Sistema</a>
                 ${profileLink}
             </nav>
         `;
@@ -188,6 +188,279 @@ document.querySelectorAll('[data-event-summary-open]').forEach((button) => {
         });
     }
 });
+
+(() => {
+    const eventCards = Array.from(document.querySelectorAll('[data-event-card]'));
+    if (!eventCards.length) {
+        return;
+    }
+
+    const dayInMilliseconds = 24 * 60 * 60 * 1000;
+
+    const updateEventCountdowns = () => {
+        const now = new Date();
+        eventCards.forEach((card) => {
+            if (!card.isConnected) {
+                return;
+            }
+
+            const countdown = card.querySelector('[data-event-countdown]');
+            const eventDate = new Date(countdown.dataset.eventDate);
+            if (Number.isNaN(eventDate.getTime())) {
+                return;
+            }
+
+            const endOfEventDay = new Date(
+                eventDate.getFullYear(),
+                eventDate.getMonth(),
+                eventDate.getDate() + 1,
+            );
+            if (now >= endOfEventDay) {
+                const grid = card.closest('[data-event-grid]');
+                card.remove();
+                if (grid && !grid.querySelector('[data-event-card]')) {
+                    const emptyMessage = grid.parentElement.querySelector('[data-event-empty]');
+                    if (emptyMessage) {
+                        emptyMessage.hidden = false;
+                    }
+                }
+                return;
+            }
+
+            if (now >= eventDate) {
+                countdown.textContent = 'É hoje';
+                return;
+            }
+
+            const remaining = eventDate.getTime() - now.getTime();
+            if (remaining > dayInMilliseconds) {
+                const days = Math.floor(remaining / dayInMilliseconds);
+                countdown.textContent = `Faltam ${days} ${days === 1 ? 'dia' : 'dias'}`;
+                return;
+            }
+
+            const totalSeconds = Math.floor(remaining / 1000);
+            const hours = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
+            const minutes = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
+            const seconds = String(totalSeconds % 60).padStart(2, '0');
+            countdown.textContent = `Faltam ${hours}h ${minutes}min ${seconds}s`;
+        });
+    };
+
+    updateEventCountdowns();
+    window.setInterval(updateEventCountdowns, 1000);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+            updateEventCountdowns();
+        }
+    });
+})();
+
+(() => {
+    if (document.body.dataset.systemNotifications !== 'true') {
+        return;
+    }
+
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content;
+    if (!csrfToken) {
+        return;
+    }
+
+    const soundToggle = document.querySelector('[data-system-sound-toggle]');
+    const isSoundEnabled = () => localStorage.getItem('liga-system-sound') === 'on';
+    const updateSoundToggle = () => {
+        if (!soundToggle) {
+            return;
+        }
+        const enabled = isSoundEnabled();
+        soundToggle.setAttribute('aria-pressed', String(enabled));
+        soundToggle.querySelector('span').textContent = enabled
+            ? 'Som ativado'
+            : 'Ativar som';
+        soundToggle.querySelector('i').className = enabled
+            ? 'bi bi-volume-up-fill'
+            : 'bi bi-volume-up';
+    };
+
+    soundToggle?.addEventListener('click', () => {
+        localStorage.setItem('liga-system-sound', isSoundEnabled() ? 'off' : 'on');
+        updateSoundToggle();
+    });
+    updateSoundToggle();
+
+    let activeNotificationId = null;
+    let dialog = null;
+
+    const playSystemSound = async () => {
+        if (!isSoundEnabled()) {
+            return;
+        }
+        const AudioContext = window.AudioContext || window.webkitAudioContext;
+        if (!AudioContext) {
+            return;
+        }
+
+        let context;
+        try {
+            context = new AudioContext();
+            if (context.state === 'suspended') {
+                await context.resume();
+            }
+            const oscillator = context.createOscillator();
+            const volume = context.createGain();
+            oscillator.type = 'sine';
+            oscillator.frequency.setValueAtTime(660, context.currentTime);
+            oscillator.frequency.setValueAtTime(880, context.currentTime + 0.13);
+            volume.gain.setValueAtTime(0.001, context.currentTime);
+            volume.gain.exponentialRampToValueAtTime(0.16, context.currentTime + 0.03);
+            volume.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.38);
+            oscillator.connect(volume);
+            volume.connect(context.destination);
+            oscillator.start();
+            oscillator.stop(context.currentTime + 0.4);
+            oscillator.addEventListener('ended', () => context.close(), { once: true });
+        } catch (error) {
+            if (context) {
+                await context.close();
+            }
+            console.warn('O alerta sonoro não pôde ser reproduzido.', error);
+        }
+    };
+
+    const closeNotification = async (assignmentId) => {
+        try {
+            const response = await fetch(
+                `/sistema/designacoes/${assignmentId}/visualizada`,
+                {
+                    method: 'POST',
+                    body: new URLSearchParams({ _csrf_token: csrfToken }),
+                    headers: { Accept: 'application/json' },
+                },
+            );
+            if (!response.ok) {
+                throw new Error(`Falha ao registrar a notificação (${response.status}).`);
+            }
+        } catch (error) {
+            console.error('Não foi possível registrar a notificação do Sistema.', error);
+        }
+        activeNotificationId = null;
+        if (document.querySelector('[data-system-feed]')) {
+            window.location.reload();
+        }
+    };
+
+    const showNotification = (assignment) => {
+        if (activeNotificationId === assignment.id) {
+            return;
+        }
+        activeNotificationId = assignment.id;
+        dialog = document.createElement('dialog');
+        dialog.className = 'system-alert-dialog';
+        dialog.setAttribute('aria-labelledby', 'system-alert-title');
+
+        const panel = document.createElement('div');
+        panel.className = 'system-alert-dialog__panel';
+        const icon = document.createElement('span');
+        icon.className = 'system-alert-dialog__icon';
+        icon.setAttribute('aria-hidden', 'true');
+        icon.innerHTML = '<i class="bi bi-lightning-charge-fill"></i>';
+
+        const eyebrow = document.createElement('span');
+        eyebrow.className = 'system-eyebrow';
+        eyebrow.textContent = assignment.eh_teste
+            ? 'SORTEIO DE TESTE'
+            : assignment.status === 'expirado'
+                ? 'PRAZO ENCERRADO'
+                : 'NOVA MISSÃO';
+
+        const title = document.createElement('h2');
+        title.id = 'system-alert-title';
+        title.textContent = assignment.status === 'expirado'
+            ? 'O prazo deste desafio terminou'
+            : 'Um novo desafio apareceu para você!';
+
+        const challengeTitle = document.createElement('h3');
+        challengeTitle.textContent = assignment.titulo;
+        const description = document.createElement('p');
+        description.textContent = assignment.descricao;
+        const deadline = document.createElement('p');
+        deadline.className = 'system-alert-dialog__deadline';
+        const deadlineTime = new Date(assignment.prazo_em);
+        deadline.textContent = `Prazo: hoje, às ${new Intl.DateTimeFormat('pt-BR', {
+            hour: '2-digit',
+            minute: '2-digit',
+        }).format(deadlineTime)}`;
+
+        const dismiss = document.createElement('button');
+        dismiss.className = 'system-alert-dialog__dismiss';
+        dismiss.type = 'button';
+        dismiss.textContent = 'Entendi';
+        panel.append(icon, eyebrow, title, challengeTitle, description, deadline, dismiss);
+        dialog.append(panel);
+        document.body.append(dialog);
+
+        let closing = false;
+        const finish = () => {
+            if (closing) {
+                return;
+            }
+            closing = true;
+            void closeNotification(assignment.id);
+            dialog.remove();
+            dialog = null;
+        };
+        dismiss.addEventListener('click', () => dialog.close());
+        dialog.addEventListener('close', finish, { once: true });
+        dialog.addEventListener('click', (event) => {
+            if (event.target === dialog) {
+                dialog.close();
+            }
+        });
+        dialog.showModal();
+        void playSystemSound();
+        dismiss.focus();
+    };
+
+    const refreshSystemNotifications = async () => {
+        try {
+            const response = await fetch('/sistema/atualizacoes', {
+                headers: { Accept: 'application/json' },
+                cache: 'no-store',
+            });
+            if (!response.ok) {
+                throw new Error(`Falha ao consultar o Sistema (${response.status}).`);
+            }
+            const updates = await response.json();
+            if (
+                document.body.dataset.systemPage === 'true'
+                && document.body.dataset.systemEnabled !== String(updates.enabled)
+            ) {
+                window.location.reload();
+                return;
+            }
+            if (!updates.enabled) {
+                return;
+            }
+
+            const feed = document.querySelector('[data-system-feed]');
+            if (
+                feed
+                && feed.dataset.assignmentSignature !== updates.week_assignment_signature
+            ) {
+                window.location.reload();
+                return;
+            }
+            if (updates.notification) {
+                showNotification(updates.notification);
+            }
+        } catch (error) {
+            console.error('Não foi possível verificar novos desafios.', error);
+        }
+    };
+
+    void refreshSystemNotifications();
+    window.setInterval(refreshSystemNotifications, 60000);
+})();
 
 document.querySelectorAll('[data-profile-avatar]').forEach((avatar) => {
     const form = avatar.closest('.profile-card')?.querySelector('.profile-form');

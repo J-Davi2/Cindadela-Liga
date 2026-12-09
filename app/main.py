@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from io import BytesIO
 import os
 import re
@@ -53,6 +53,23 @@ if __package__:
         update_user_profile,
         update_user_role,
     )
+    from .database.system import (
+        confirm_system_proof,
+        create_system_challenge,
+        get_pending_system_notification,
+        get_system_ranking,
+        init_system_db,
+        list_system_challenges,
+        list_system_week_assignments,
+        mark_system_notification_seen,
+        run_system_scheduler,
+        set_system_enabled,
+        submit_system_completion,
+        system_schedule_needed,
+        system_challenge_count,
+        system_is_enabled,
+        system_user_count,
+    )
     from .storage import delete_image, image_url, save_image
 else:
     from database.auth import (
@@ -85,18 +102,37 @@ else:
         update_user_profile,
         update_user_role,
     )
+    from database.system import (
+        confirm_system_proof,
+        create_system_challenge,
+        get_pending_system_notification,
+        get_system_ranking,
+        init_system_db,
+        list_system_challenges,
+        list_system_week_assignments,
+        mark_system_notification_seen,
+        run_system_scheduler,
+        set_system_enabled,
+        submit_system_completion,
+        system_schedule_needed,
+        system_challenge_count,
+        system_is_enabled,
+        system_user_count,
+    )
     from storage import delete_image, image_url, save_image
 
 app = Flask(__name__)
 secret_key = os.environ.get("SECRET_KEY")
-if os.environ.get("VERCEL") and not secret_key:
-    raise RuntimeError("Configure SECRET_KEY nas variáveis de ambiente do Vercel.")
+if os.environ.get("VERCEL") and len(secret_key or "") < 32:
+    raise RuntimeError("Configure SECRET_KEY com pelo menos 32 caracteres no Vercel.")
 if os.environ.get("VERCEL") and not os.environ.get("DATABASE_URL"):
     raise RuntimeError("Configure DATABASE_URL para usar o banco persistente.")
 if os.environ.get("VERCEL") and not (
     os.environ.get("SUPABASE_URL") and os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
 ):
     raise RuntimeError("Configure as credenciais do Supabase Storage no Vercel.")
+if os.environ.get("VERCEL") and len(os.environ.get("CRON_SECRET", "")) < 16:
+    raise RuntimeError("Configure CRON_SECRET com pelo menos 16 caracteres no Vercel.")
 app.config["SECRET_KEY"] = secret_key or secrets.token_hex(32)
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
@@ -105,6 +141,7 @@ app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024
 app.permanent_session_lifetime = timedelta(days=30)
 
 init_auth_db()
+init_system_db()
 
 
 @app.context_processor
@@ -616,6 +653,152 @@ def eventos():
     return render_template("eventos.html", events=list_events())
 
 
+def system_assignments_with_photo_urls(assignments):
+    weekday_names = (
+        "segunda-feira",
+        "terça-feira",
+        "quarta-feira",
+        "quinta-feira",
+        "sexta-feira",
+        "sábado",
+        "domingo",
+    )
+    results = []
+    for assignment in assignments:
+        item = dict(assignment)
+        photo = item.pop("participante_foto")
+        item["participante_foto_url"] = image_url("profiles", photo) if photo else None
+        assignment_date = date.fromisoformat(item["data_sorteio"])
+        item["data_sorteio_formatada"] = (
+            f"{weekday_names[assignment_date.weekday()]} "
+            f"{assignment_date.strftime('%d/%m')}"
+        )
+        item["confirmations"] = [
+            {
+                **confirmation,
+                "photo_url": (
+                    image_url("profiles", confirmation["photo"])
+                    if confirmation["photo"]
+                    else None
+                ),
+            }
+            for confirmation in item["confirmations"]
+        ]
+        results.append(item)
+    return results
+
+
+def catch_up_system_schedule():
+    if not os.environ.get("VERCEL") or not system_schedule_needed():
+        return
+    run_system_scheduler(datetime.now(LOCAL_TIMEZONE))
+
+
+@app.route("/sistema")
+@login_required
+def sistema():
+    catch_up_system_schedule()
+    enabled = system_is_enabled()
+    assignments = []
+    ranking = []
+    if enabled:
+        assignments = system_assignments_with_photo_urls(
+            list_system_week_assignments()
+        )
+        for row in get_system_ranking():
+            member = dict(row)
+            photo = member.pop("foto_perfil")
+            member["foto_url"] = image_url("profiles", photo) if photo else None
+            ranking.append(member)
+    return render_template(
+        "sistema.html",
+        system_enabled=enabled,
+        assignments=assignments,
+        assignment_signature="|".join(
+            f"{item['id']}:{item['status']}:{item['confirmation_count']}"
+            for item in assignments
+        ),
+        ranking=ranking,
+        current_user_id=g.current_user["id"],
+    )
+
+
+@app.route("/sistema/atualizacoes")
+@login_required
+def atualizacoes_sistema():
+    catch_up_system_schedule()
+    response_data = {
+        "enabled": system_is_enabled(),
+        "week_assignment_signature": "",
+        "notification": None,
+    }
+    if response_data["enabled"]:
+        week_assignments = list_system_week_assignments()
+        response_data["week_assignment_signature"] = "|".join(
+            f"{item['id']}:{item['status']}:{item['confirmation_count']}"
+            for item in week_assignments
+        )
+        response_data["notification"] = get_pending_system_notification(
+            g.current_user["id"]
+        )
+    response = jsonify(response_data)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/sistema/designacoes/<int:assignment_id>/visualizada", methods=["POST"])
+@login_required
+def visualizar_designacao_sistema(assignment_id):
+    if not system_is_enabled():
+        abort(404)
+    marked = mark_system_notification_seen(assignment_id, g.current_user["id"])
+    return jsonify({"ok": marked})
+
+
+@app.route("/sistema/designacoes/<int:assignment_id>/concluir", methods=["POST"])
+@login_required
+def concluir_designacao_sistema(assignment_id):
+    if not system_is_enabled():
+        abort(404)
+    result = submit_system_completion(assignment_id, g.current_user["id"])
+    if result == "submitted":
+        flash("Conclusão registrada. Aguardando duas confirmações.", "success")
+    else:
+        flash("Esta missão não pode mais ser comprovada.", "error")
+    return redirect(url_for("sistema"))
+
+
+@app.route("/sistema/designacoes/<int:assignment_id>/confirmar", methods=["POST"])
+@login_required
+def confirmar_designacao_sistema(assignment_id):
+    if not system_is_enabled():
+        abort(404)
+    result = confirm_system_proof(assignment_id, g.current_user["id"])
+    messages = {
+        "confirmed": ("Confirmação registrada.", "success"),
+        "completed": ("Desafio confirmado! Os pontos foram para o ranking.", "success"),
+        "already_confirmed": ("Você já confirmou esta missão.", "notice"),
+        "unavailable": ("Esta missão não pode ser confirmada por você.", "error"),
+    }
+    message, category = messages[result]
+    flash(message, category)
+    return redirect(url_for("sistema"))
+
+
+@app.route("/api/sistema/agendador")
+def agendador_sistema():
+    cron_secret = os.environ.get("CRON_SECRET", "")
+    authorization = request.headers.get("Authorization", "")
+    if not cron_secret or not secrets.compare_digest(
+        authorization, f"Bearer {cron_secret}"
+    ):
+        abort(401)
+    result = run_system_scheduler()
+    response = jsonify(result)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 @app.route("/admin")
 @admin_required
 def painel_admin():
@@ -626,7 +809,74 @@ def painel_admin():
         events=attach_poll_configurations(list_events(), poll_configurations),
         notices=attach_poll_configurations(list_notices(), poll_configurations),
         is_master=g.current_user["papel"] == "mestre",
+        system_challenges=list_system_challenges(),
+        system_enabled=system_is_enabled(),
+        show_system_test=not os.environ.get("VERCEL") and not os.environ.get("DATABASE_URL"),
     )
+
+
+@app.route("/admin/sistema/ativar", methods=["POST"])
+@admin_required
+def alterar_estado_sistema():
+    enabled_value = request.form.get("enabled")
+    if enabled_value not in {"0", "1"}:
+        abort(400, description="Estado do Sistema inválido.")
+    enabled = enabled_value == "1"
+    if enabled and system_user_count() < 3:
+        flash("Cadastre pelo menos três participantes para haver duas confirmações.", "error")
+    elif enabled and system_challenge_count() == 0:
+        flash("Cadastre pelo menos um desafio antes de ativar o Sistema.", "error")
+    else:
+        set_system_enabled(enabled)
+        if enabled:
+            catch_up_system_schedule()
+        flash(
+            "Sistema ativado." if enabled else "Sistema desativado.",
+            "success",
+        )
+    return redirect(url_for("painel_admin"))
+
+
+@app.route("/admin/sistema/desafios", methods=["POST"])
+@admin_required
+def criar_desafio_sistema():
+    title = request.form.get("title", "").strip()
+    description = request.form.get("description", "").strip()
+    points = request.form.get("points", type=int)
+    error = None
+    if not title or len(title) > 100:
+        error = "Informe um título de até 100 caracteres."
+    elif not description or len(description) > 1000:
+        error = "Informe a missão e as regras (até 1000 caracteres)."
+    elif points is None or not 1 <= points <= 100:
+        error = "A pontuação deve ficar entre 1 e 100."
+
+    if error:
+        flash(error, "error")
+    else:
+        create_system_challenge(
+            title, description, points, g.current_user["id"]
+        )
+        flash("Desafio adicionado ao banco.", "success")
+    return redirect(url_for("painel_admin"))
+
+
+@app.route("/admin/sistema/sorteio-teste", methods=["POST"])
+@admin_required
+def sortear_desafio_teste():
+    if os.environ.get("VERCEL") or os.environ.get("DATABASE_URL"):
+        abort(404)
+    if not system_is_enabled():
+        flash("Ative o sistema antes de executar um sorteio de teste.", "error")
+    else:
+        result = run_system_scheduler(force_test=True)
+        if result["created"]:
+            flash("Sorteio de teste criado; ele não soma pontos.", "success")
+        elif result["reason"] == "already_drawn":
+            flash("O sorteio de teste de hoje já foi criado.", "notice")
+        else:
+            flash("Não há participantes ou desafios disponíveis para sortear.", "error")
+    return redirect(url_for("sistema"))
 
 
 @app.route("/enquetes/<int:poll_id>", methods=["GET"])

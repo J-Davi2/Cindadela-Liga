@@ -11,5 +11,11 @@
       "src": "/(.*)",
       "dest": "api/index.py"
     }
+  ],
+  "crons": [
+    {
+      "path": "/api/sistema/agendador",
+      "schedule": "0 5 * * 3,6"
+    }
   ]
 }

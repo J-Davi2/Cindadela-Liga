@@ -33,6 +33,11 @@ class _ConnectionAdapter:
             query = query.replace("?", "%s")
         return self._connection.execute(query, parameters)
 
+    def executemany(self, query, parameter_sets):
+        if self._uses_postgres:
+            query = query.replace("?", "%s")
+        return self._connection.executemany(query, parameter_sets)
+
     def __getattr__(self, name):
         return getattr(self._connection, name)
 
