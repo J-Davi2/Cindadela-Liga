@@ -131,8 +131,6 @@ if os.environ.get("VERCEL") and not (
     os.environ.get("SUPABASE_URL") and os.environ.get("SUPABASE_SERVICE_ROLE_KEY")
 ):
     raise RuntimeError("Configure as credenciais do Supabase Storage no Vercel.")
-if os.environ.get("VERCEL") and len(os.environ.get("CRON_SECRET", "")) < 16:
-    raise RuntimeError("Configure CRON_SECRET com pelo menos 16 caracteres no Vercel.")
 app.config["SECRET_KEY"] = secret_key or secrets.token_hex(32)
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
