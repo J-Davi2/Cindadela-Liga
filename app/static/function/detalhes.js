@@ -376,9 +376,25 @@ document.querySelectorAll('[data-support-dialog]').forEach((dialog) => {
 
             const voters = document.createElement('ul');
             voters.className = 'poll-option__voters';
-            option.voters.forEach((name) => {
+            option.voters.forEach((voterData) => {
                 const voter = document.createElement('li');
-                voter.textContent = name;
+                const avatar = document.createElement('span');
+                avatar.className = 'poll-option__voter-avatar';
+                if (voterData.photo_url) {
+                    const image = document.createElement('img');
+                    image.src = voterData.photo_url;
+                    image.alt = '';
+                    image.loading = 'lazy';
+                    avatar.append(image);
+                } else {
+                    const icon = document.createElement('i');
+                    icon.className = 'bi bi-person-fill';
+                    icon.setAttribute('aria-hidden', 'true');
+                    avatar.append(icon);
+                }
+                const name = document.createElement('span');
+                name.textContent = voterData.name;
+                voter.append(avatar, name);
                 voters.append(voter);
             });
 
@@ -455,9 +471,12 @@ document.querySelectorAll('[data-support-dialog]').forEach((dialog) => {
     if ('IntersectionObserver' in window) {
         const pollObserver = new IntersectionObserver((entries) => {
             entries.forEach((entry) => {
+                entry.target.dataset.pollVisible = String(entry.isIntersecting);
                 if (entry.isIntersecting) {
-                    visiblePollWidgets.add(entry.target);
-                    refreshPoll(entry.target);
+                    if (entry.target.open) {
+                        visiblePollWidgets.add(entry.target);
+                        refreshPoll(entry.target);
+                    }
                 } else {
                     visiblePollWidgets.delete(entry.target);
                 }
@@ -466,10 +485,22 @@ document.querySelectorAll('[data-support-dialog]').forEach((dialog) => {
         pollWidgets.forEach((widget) => pollObserver.observe(widget));
     } else {
         pollWidgets.forEach((widget) => {
-            visiblePollWidgets.add(widget);
-            refreshPoll(widget);
+            widget.dataset.pollVisible = 'true';
         });
     }
+
+    pollWidgets.forEach((widget) => {
+        widget.addEventListener('toggle', () => {
+            if (widget.open) {
+                if (widget.dataset.pollVisible !== 'false') {
+                    visiblePollWidgets.add(widget);
+                }
+                refreshPoll(widget);
+            } else {
+                visiblePollWidgets.delete(widget);
+            }
+        });
+    });
 
     if (pollWidgets.length) {
         window.setInterval(() => {

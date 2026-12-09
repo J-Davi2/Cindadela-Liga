@@ -340,6 +340,19 @@ def attach_poll_configurations(items, poll_configurations):
     return results
 
 
+def poll_results_response(poll_id):
+    results = get_poll_results(poll_id, g.current_user["id"])
+    if results is None:
+        abort(404)
+    for option in results["options"]:
+        for voter in option["voters"]:
+            photo = voter.pop("photo")
+            voter["photo_url"] = image_url("profiles", photo) if photo else None
+    response = jsonify(results)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
 def create_master_from_terminal():
     if has_master_user():
         raise SystemExit("Já existe uma conta mestre.")
@@ -619,12 +632,7 @@ def painel_admin():
 @app.route("/enquetes/<int:poll_id>", methods=["GET"])
 @login_required
 def obter_resultados_enquete(poll_id):
-    results = get_poll_results(poll_id, g.current_user["id"])
-    if results is None:
-        abort(404)
-    response = jsonify(results)
-    response.headers["Cache-Control"] = "no-store"
-    return response
+    return poll_results_response(poll_id)
 
 
 @app.route("/enquetes/<int:poll_id>/votar", methods=["POST"])
@@ -635,12 +643,7 @@ def votar_enquete(poll_id):
         poll_id, option_id, g.current_user["id"]
     ):
         abort(400, description="Opção de enquete inválida.")
-    results = get_poll_results(poll_id, g.current_user["id"])
-    if results is None:
-        abort(404)
-    response = jsonify(results)
-    response.headers["Cache-Control"] = "no-store"
-    return response
+    return poll_results_response(poll_id)
 
 
 @app.route("/admin/usuarios/criar", methods=["POST"])

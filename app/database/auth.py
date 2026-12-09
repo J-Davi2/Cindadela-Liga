@@ -455,7 +455,7 @@ def get_poll_results(poll_id, user_id):
         }
         votes = connection.execute(
             """
-            SELECT v.opcao_id, v.usuario_id, u.nome
+            SELECT v.opcao_id, v.usuario_id, u.nome, u.foto_perfil
             FROM enquete_votos v
             JOIN usuarios u ON u.id = v.usuario_id
             WHERE v.enquete_id = ?
@@ -465,7 +465,12 @@ def get_poll_results(poll_id, user_id):
         ).fetchall()
         selected_option_id = None
         for vote in votes:
-            result_options[vote["opcao_id"]]["voters"].append(vote["nome"])
+            result_options[vote["opcao_id"]]["voters"].append(
+                {
+                    "name": vote["nome"],
+                    "photo": vote["foto_perfil"],
+                }
+            )
             if vote["usuario_id"] == user_id:
                 selected_option_id = vote["opcao_id"]
         options_with_counts = [
