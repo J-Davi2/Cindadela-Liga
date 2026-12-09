@@ -54,6 +54,9 @@
 
     <!-- MAIN -->
     <main>
+        {% for category, message in get_flashed_messages(with_categories=true) %}
+            <p class="notice {{ category }}" role="alert">{{ message }}</p>
+        {% endfor %}
         <section class="formEventos">
 
             <div class="titulo">
@@ -129,6 +132,7 @@
                     <input type="file" name="imagem" accept="image/png,image/jpeg,image/gif,image/webp">
                     <small>JPG, PNG, GIF ou WebP; até 5 MB.</small>
                 </label>
+                {% with poll=event["poll"] if event else None %}{% include "_poll_fields.html" %}{% endwith %}
                 
                 <div class="seletores2 button">
                     <input type="submit" value="{{ 'Salvar alterações' if event else 'Criar evento' }}" id="enviarEvento">

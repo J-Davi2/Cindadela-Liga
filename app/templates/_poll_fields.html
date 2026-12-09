@@ -1,0 +1,51 @@
+{% set poll_options = poll["options"] if poll else [] %}
+{% set initial_option_count = [2, poll_options|length]|max %}
+<fieldset class="admin-poll-fields" data-poll-fields>
+    <legend>Enquete (opcional)</legend>
+    <label class="admin-poll-fields__toggle">
+        <input
+            type="checkbox"
+            name="poll_enabled"
+            data-poll-toggle
+            {% if poll %}checked{% endif %}
+        >
+        Adicionar enquete a este conteúdo
+    </label>
+    <div
+        class="admin-poll-fields__inputs"
+        data-poll-inputs
+        {% if not poll %}hidden{% endif %}
+    >
+        <label class="admin-form__wide">Pergunta
+            <input
+                type="text"
+                name="poll_question"
+                maxlength="200"
+                value="{{ poll['question'] if poll else '' }}"
+                {% if not poll %}disabled{% endif %}
+            >
+        </label>
+        <div class="admin-poll-options" data-poll-options>
+            {% for index in range(initial_option_count) %}
+                <label>Opção {{ index + 1 }}
+                    <input
+                        type="text"
+                        name="poll_option"
+                        maxlength="80"
+                        value="{{ poll_options[index] if index < poll_options|length else '' }}"
+                        {% if not poll %}disabled{% endif %}
+                    >
+                </label>
+            {% endfor %}
+        </div>
+        <button
+            class="admin-button admin-poll-fields__add"
+            type="button"
+            data-poll-add-option
+            {% if not poll or initial_option_count >= 6 %}disabled{% endif %}
+        >
+            Adicionar opção
+        </button>
+        <small>Informe de 2 a 6 opções. Cada pessoa vota em uma e pode trocar o voto; remover ou renomear uma opção apaga os votos dela.</small>
+    </div>
+</fieldset>

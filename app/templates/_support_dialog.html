@@ -4,13 +4,12 @@
             <i class="bi bi-x-lg" aria-hidden="true"></i>
         </button>
         <h2 id="support-title">Suporte</h2>
-        <p>Envie sua mensagem para a equipe da Liga.</p>
-        <form action="{{ url_for('enviar_suporte') }}" method="post" data-support-form>
-            <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+        <p>Escreva sua mensagem para a equipe da Liga.</p>
+        <form data-support-form data-support-email="dainjustical@gmail.com">
             <label for="support-message">Mensagem</label>
             <textarea id="support-message" name="message" rows="5" maxlength="3000" required></textarea>
-            <p class="support-dialog__status" data-support-status role="status" aria-live="polite" hidden></p>
-            <button class="support-dialog__submit" type="submit">Enviar</button>
+            <p class="support-dialog__status">Seu aplicativo de e-mail será aberto com a mensagem pronta. Revise e envie por lá.</p>
+            <button class="support-dialog__submit" type="submit">Abrir aplicativo de e-mail</button>
         </form>
     </section>
 </dialog>

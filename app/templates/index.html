@@ -114,6 +114,9 @@
                                 <h2>{{ notice["titulo"] }}</h2>
                                 <p>{{ notice["mensagem"] }}</p>
                                 <time datetime="{{ notice['data'] }}">{{ notice["data"].replace("T", " ") }}</time>
+                                {% if notice["poll_id"] %}
+                                    {% with poll_id=notice["poll_id"] %}{% include "_poll_card.html" %}{% endwith %}
+                                {% endif %}
                             </div>
                         </article>
                     {% endfor %}

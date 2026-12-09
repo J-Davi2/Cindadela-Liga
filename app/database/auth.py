@@ -52,6 +52,7 @@ def get_connection():
     else:
         connection = sqlite3.connect(DATABASE_PATH)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
     try:
         yield _ConnectionAdapter(connection, uses_postgres)
     finally:
@@ -65,6 +66,7 @@ def init_auth_db():
         if uses_postgres
         else "INTEGER PRIMARY KEY AUTOINCREMENT"
     )
+    foreign_key_type = "BIGINT" if uses_postgres else "INTEGER"
     case_insensitive_collation = "" if uses_postgres else " COLLATE NOCASE"
     with get_connection() as connection:
         connection.execute(f"""
@@ -153,6 +155,51 @@ def init_auth_db():
                 data TEXT NOT NULL
             )
         """)
+        connection.execute(f"""
+            CREATE TABLE IF NOT EXISTS enquetes (
+                id {primary_key},
+                evento_id {foreign_key_type} UNIQUE REFERENCES eventos(id) ON DELETE CASCADE,
+                aviso_id {foreign_key_type} UNIQUE REFERENCES avisos(id) ON DELETE CASCADE,
+                pergunta TEXT NOT NULL,
+                CHECK (
+                    (evento_id IS NOT NULL AND aviso_id IS NULL)
+                    OR (evento_id IS NULL AND aviso_id IS NOT NULL)
+                )
+            )
+        """)
+        connection.execute(f"""
+            CREATE TABLE IF NOT EXISTS enquete_opcoes (
+                id {primary_key},
+                enquete_id {foreign_key_type} NOT NULL
+                    REFERENCES enquetes(id) ON DELETE CASCADE,
+                texto TEXT NOT NULL,
+                posicao INTEGER NOT NULL,
+                UNIQUE (enquete_id, id)
+            )
+        """)
+        connection.execute(f"""
+            CREATE TABLE IF NOT EXISTS enquete_votos (
+                enquete_id {foreign_key_type} NOT NULL,
+                opcao_id {foreign_key_type} NOT NULL,
+                usuario_id {foreign_key_type} NOT NULL
+                    REFERENCES usuarios(id) ON DELETE CASCADE,
+                PRIMARY KEY (enquete_id, usuario_id),
+                FOREIGN KEY (enquete_id, opcao_id)
+                    REFERENCES enquete_opcoes(enquete_id, id) ON DELETE CASCADE
+            )
+        """)
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_enquete_opcoes_ordem "
+            "ON enquete_opcoes (enquete_id, posicao)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_enquete_votos_opcao "
+            "ON enquete_votos (enquete_id, opcao_id)"
+        )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_enquete_votos_usuario "
+            "ON enquete_votos (usuario_id)"
+        )
         connection.commit()
 
 
@@ -285,32 +332,223 @@ def delete_user(user_id):
         return cursor.rowcount > 0
 
 
+def _save_poll(connection, event_id, notice_id, poll):
+    item_column = "evento_id" if event_id is not None else "aviso_id"
+    item_id = event_id if event_id is not None else notice_id
+    existing = connection.execute(
+        f"SELECT id FROM enquetes WHERE {item_column} = ?", (item_id,)
+    ).fetchone()
+
+    if poll is None:
+        if existing:
+            connection.execute("DELETE FROM enquetes WHERE id = ?", (existing["id"],))
+        return
+
+    if existing:
+        poll_id = existing["id"]
+        connection.execute(
+            "UPDATE enquetes SET pergunta = ? WHERE id = ?",
+            (poll["question"], poll_id),
+        )
+    else:
+        query = (
+            f"INSERT INTO enquetes ({item_column}, pergunta) VALUES (?, ?)"
+        )
+        if DATABASE_URL:
+            query += " RETURNING id"
+        cursor = connection.execute(query, (item_id, poll["question"]))
+        poll_id = cursor.fetchone()["id"] if DATABASE_URL else cursor.lastrowid
+
+    old_options = connection.execute(
+        "SELECT id, texto FROM enquete_opcoes WHERE enquete_id = ? ORDER BY posicao, id",
+        (poll_id,),
+    ).fetchall()
+    options_by_text = {option["texto"].casefold(): option for option in old_options}
+    retained_option_ids = set()
+    for position, text in enumerate(poll["options"]):
+        existing_option = options_by_text.get(text.casefold())
+        if existing_option:
+            connection.execute(
+                "UPDATE enquete_opcoes SET texto = ?, posicao = ? "
+                "WHERE id = ? AND enquete_id = ?",
+                (text, position, existing_option["id"], poll_id),
+            )
+            retained_option_ids.add(existing_option["id"])
+        else:
+            connection.execute(
+                "INSERT INTO enquete_opcoes (enquete_id, texto, posicao) "
+                "VALUES (?, ?, ?)",
+                (poll_id, text, position),
+            )
+    for option in old_options:
+        if option["id"] not in retained_option_ids:
+            connection.execute(
+                "DELETE FROM enquete_opcoes WHERE id = ? AND enquete_id = ?",
+                (option["id"], poll_id),
+            )
+
+
+def get_poll_configuration(poll_id):
+    with get_connection() as connection:
+        poll = connection.execute(
+            "SELECT id, pergunta FROM enquetes WHERE id = ?", (poll_id,)
+        ).fetchone()
+        if poll is None:
+            return None
+        options = connection.execute(
+            "SELECT texto FROM enquete_opcoes WHERE enquete_id = ? "
+            "ORDER BY posicao, id",
+            (poll_id,),
+        ).fetchall()
+        return {
+            "id": poll["id"],
+            "question": poll["pergunta"],
+            "options": [option["texto"] for option in options],
+        }
+
+
+def list_poll_configurations():
+    with get_connection() as connection:
+        rows = connection.execute(
+            """
+            SELECT p.id, p.evento_id, p.aviso_id, p.pergunta, o.texto
+            FROM enquetes p
+            LEFT JOIN enquete_opcoes o ON o.enquete_id = p.id
+            ORDER BY p.id, o.posicao, o.id
+            """
+        ).fetchall()
+        polls = {}
+        for row in rows:
+            poll = polls.setdefault(
+                row["id"],
+                {
+                    "id": row["id"],
+                    "question": row["pergunta"],
+                    "options": [],
+                },
+            )
+            if row["texto"] is not None:
+                poll["options"].append(row["texto"])
+        return polls
+
+
+def get_poll_results(poll_id, user_id):
+    with get_connection() as connection:
+        poll = connection.execute(
+            "SELECT id, pergunta FROM enquetes WHERE id = ?", (poll_id,)
+        ).fetchone()
+        if poll is None:
+            return None
+
+        options = connection.execute(
+            "SELECT id, texto FROM enquete_opcoes WHERE enquete_id = ? "
+            "ORDER BY posicao, id",
+            (poll_id,),
+        ).fetchall()
+        result_options = {
+            option["id"]: {
+                "id": option["id"],
+                "text": option["texto"],
+                "voters": [],
+            }
+            for option in options
+        }
+        votes = connection.execute(
+            """
+            SELECT v.opcao_id, v.usuario_id, u.nome
+            FROM enquete_votos v
+            JOIN usuarios u ON u.id = v.usuario_id
+            WHERE v.enquete_id = ?
+            ORDER BY lower(u.nome), u.id
+            """,
+            (poll_id,),
+        ).fetchall()
+        selected_option_id = None
+        for vote in votes:
+            result_options[vote["opcao_id"]]["voters"].append(vote["nome"])
+            if vote["usuario_id"] == user_id:
+                selected_option_id = vote["opcao_id"]
+        options_with_counts = [
+            {
+                **option,
+                "votes": len(option["voters"]),
+            }
+            for option in result_options.values()
+        ]
+        return {
+            "id": poll["id"],
+            "question": poll["pergunta"],
+            "total_votes": len(votes),
+            "selected_option_id": selected_option_id,
+            "options": options_with_counts,
+        }
+
+
+def cast_poll_vote(poll_id, option_id, user_id):
+    with get_connection() as connection:
+        option = connection.execute(
+            "SELECT id FROM enquete_opcoes WHERE id = ? AND enquete_id = ?",
+            (option_id, poll_id),
+        ).fetchone()
+        if option is None:
+            return False
+        connection.execute(
+            """
+            INSERT INTO enquete_votos (enquete_id, opcao_id, usuario_id)
+            VALUES (?, ?, ?)
+            ON CONFLICT (enquete_id, usuario_id)
+            DO UPDATE SET opcao_id = excluded.opcao_id
+            """,
+            (poll_id, option_id, user_id),
+        )
+        connection.commit()
+        return True
+
+
 def list_events():
     with get_connection() as connection:
         return connection.execute(
-            "SELECT id, nome, local, tipo, data, resumo, imagem FROM eventos ORDER BY data ASC, id ASC"
+            """
+            SELECT e.id, e.nome, e.local, e.tipo, e.data, e.resumo, e.imagem,
+                   p.id AS poll_id
+            FROM eventos e
+            LEFT JOIN enquetes p ON p.evento_id = e.id
+            ORDER BY e.data ASC, e.id ASC
+            """
         ).fetchall()
 
 
 def get_event(event_id):
     with get_connection() as connection:
         return connection.execute(
-            "SELECT id, nome, local, tipo, data, resumo, imagem FROM eventos WHERE id = ?",
+            """
+            SELECT e.id, e.nome, e.local, e.tipo, e.data, e.resumo, e.imagem,
+                   p.id AS poll_id
+            FROM eventos e
+            LEFT JOIN enquetes p ON p.evento_id = e.id
+            WHERE e.id = ?
+            """,
             (event_id,),
         ).fetchone()
 
 
-def create_event(nome, local, tipo, data, resumo, imagem=""):
+def create_event(nome, local, tipo, data, resumo, imagem="", poll=None):
     with get_connection() as connection:
         query = "INSERT INTO eventos (nome, local, tipo, data, resumo, imagem) VALUES (?, ?, ?, ?, ?, ?)"
         if DATABASE_URL:
             query += " RETURNING id"
         cursor = connection.execute(query, (nome, local, tipo, data, resumo, imagem))
+        event_id = cursor.fetchone()["id"] if DATABASE_URL else cursor.lastrowid
+        if poll:
+            _save_poll(connection, event_id, None, poll)
         connection.commit()
-        return cursor.fetchone()["id"] if DATABASE_URL else cursor.lastrowid
+        return event_id
 
 
-def update_event(event_id, nome, local, tipo, data, resumo, imagem=None):
+def update_event(
+    event_id, nome, local, tipo, data, resumo, imagem=None, poll=None,
+    update_poll=False,
+):
     with get_connection() as connection:
         if imagem is None:
             cursor = connection.execute(
@@ -322,6 +560,8 @@ def update_event(event_id, nome, local, tipo, data, resumo, imagem=None):
                 "UPDATE eventos SET nome = ?, local = ?, tipo = ?, data = ?, resumo = ?, imagem = ? WHERE id = ?",
                 (nome, local, tipo, data, resumo, imagem, event_id),
             )
+        if cursor.rowcount > 0 and update_poll:
+            _save_poll(connection, event_id, None, poll)
         connection.commit()
         return cursor.rowcount > 0
 
@@ -336,34 +576,49 @@ def delete_event(event_id):
 def list_notices():
     with get_connection() as connection:
         return connection.execute(
-            "SELECT id, titulo, mensagem, data FROM avisos ORDER BY data DESC, id DESC"
+            """
+            SELECT a.id, a.titulo, a.mensagem, a.data, p.id AS poll_id
+            FROM avisos a
+            LEFT JOIN enquetes p ON p.aviso_id = a.id
+            ORDER BY a.data DESC, a.id DESC
+            """
         ).fetchall()
 
 
 def get_notice(notice_id):
     with get_connection() as connection:
         return connection.execute(
-            "SELECT id, titulo, mensagem, data FROM avisos WHERE id = ?",
+            """
+            SELECT a.id, a.titulo, a.mensagem, a.data, p.id AS poll_id
+            FROM avisos a
+            LEFT JOIN enquetes p ON p.aviso_id = a.id
+            WHERE a.id = ?
+            """,
             (notice_id,),
         ).fetchone()
 
 
-def create_notice(titulo, mensagem, data):
+def create_notice(titulo, mensagem, data, poll=None):
     with get_connection() as connection:
         query = "INSERT INTO avisos (titulo, mensagem, data) VALUES (?, ?, ?)"
         if DATABASE_URL:
             query += " RETURNING id"
         cursor = connection.execute(query, (titulo, mensagem, data))
+        notice_id = cursor.fetchone()["id"] if DATABASE_URL else cursor.lastrowid
+        if poll:
+            _save_poll(connection, None, notice_id, poll)
         connection.commit()
-        return cursor.fetchone()["id"] if DATABASE_URL else cursor.lastrowid
+        return notice_id
 
 
-def update_notice(notice_id, titulo, mensagem, data):
+def update_notice(notice_id, titulo, mensagem, data, poll=None, update_poll=False):
     with get_connection() as connection:
         cursor = connection.execute(
             "UPDATE avisos SET titulo = ?, mensagem = ?, data = ? WHERE id = ?",
             (titulo, mensagem, data, notice_id),
         )
+        if cursor.rowcount > 0 and update_poll:
+            _save_poll(connection, None, notice_id, poll)
         connection.commit()
         return cursor.rowcount > 0
 

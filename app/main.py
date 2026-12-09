@@ -1,17 +1,24 @@
-from datetime import date
-from email.message import EmailMessage
+from datetime import date, timedelta
 from io import BytesIO
 import os
 import re
 import secrets
-import smtplib
-import ssl
 import sys
-from datetime import timedelta
 from functools import wraps
 from getpass import getpass
 
-from flask import Flask, abort, flash, g, jsonify, redirect, render_template, request, session, url_for
+from flask import (
+    Flask,
+    abort,
+    flash,
+    g,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.security import check_password_hash
 
@@ -19,6 +26,7 @@ if __package__:
     from .database.auth import (
         DATABASE_ERRORS,
         INTEGRITY_ERRORS,
+        cast_poll_vote,
         create_notice,
         create_event,
         create_user,
@@ -27,6 +35,8 @@ if __package__:
         delete_user,
         get_event,
         get_notice,
+        get_poll_configuration,
+        get_poll_results,
         get_user_by_id,
         get_user_password_hash,
         get_user_by_username,
@@ -34,6 +44,7 @@ if __package__:
         init_auth_db,
         list_events,
         list_notices,
+        list_poll_configurations,
         list_public_members,
         list_users,
         update_event,
@@ -47,6 +58,7 @@ else:
     from database.auth import (
         DATABASE_ERRORS,
         INTEGRITY_ERRORS,
+        cast_poll_vote,
         create_notice,
         create_event,
         create_user,
@@ -55,6 +67,8 @@ else:
         delete_user,
         get_event,
         get_notice,
+        get_poll_configuration,
+        get_poll_results,
         get_user_by_id,
         get_user_password_hash,
         get_user_by_username,
@@ -62,6 +76,7 @@ else:
         init_auth_db,
         list_events,
         list_notices,
+        list_poll_configurations,
         list_public_members,
         list_users,
         update_event,
@@ -88,7 +103,6 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = bool(os.environ.get("VERCEL"))
 app.config["MAX_CONTENT_LENGTH"] = 6 * 1024 * 1024
 app.permanent_session_lifetime = timedelta(days=30)
-SUPPORT_EMAIL = "dainjustical@gmail.com"
 
 init_auth_db()
 
@@ -96,53 +110,6 @@ init_auth_db()
 @app.context_processor
 def inject_image_url():
     return {"uploaded_image_url": image_url}
-
-
-class SupportEmailConfigurationError(Exception):
-    pass
-
-
-def send_support_email(message, user):
-    host = os.environ.get("SMTP_HOST", "").strip()
-    username = os.environ.get("SMTP_USERNAME", "").strip()
-    password = os.environ.get("SMTP_PASSWORD", "")
-    if not host or not username or not password:
-        raise SupportEmailConfigurationError(
-            "O envio do suporte ainda não foi configurado no servidor."
-        )
-
-    try:
-        port = int(os.environ.get("SMTP_PORT", "587"))
-    except ValueError as error:
-        raise SupportEmailConfigurationError(
-            "A configuração SMTP_PORT precisa ser um número."
-        ) from error
-    if not 1 <= port <= 65535:
-        raise SupportEmailConfigurationError(
-            "A configuração SMTP_PORT está fora do intervalo permitido."
-        )
-
-    email = EmailMessage()
-    email["From"] = username
-    email["To"] = SUPPORT_EMAIL
-    email["Reply-To"] = user["email"]
-    email["Subject"] = "Mensagem de suporte - Liga da Injustiça"
-    email.set_content(
-        f"Mensagem enviada por {user['nome']} (@{user['usuario']}) "
-        f"<{user['email']}>:\n\n{message}"
-    )
-
-    if port == 465:
-        with smtplib.SMTP_SSL(
-            host, port, timeout=15, context=ssl.create_default_context()
-        ) as server:
-            server.login(username, password)
-            server.send_message(email)
-    else:
-        with smtplib.SMTP(host, port, timeout=15) as server:
-            server.starttls(context=ssl.create_default_context())
-            server.login(username, password)
-            server.send_message(email)
 
 
 PROFILE_FUNCTIONS = (
@@ -339,6 +306,40 @@ def validate_event(values):
     return None
 
 
+def poll_form_values():
+    if request.form.get("poll_enabled") != "on":
+        return None, None
+
+    question = request.form.get("poll_question", "").strip()
+    options = [
+        option.strip()
+        for option in request.form.getlist("poll_option")
+        if option.strip()
+    ]
+    poll = {"question": question, "options": options}
+
+    if not question or len(question) > 200:
+        return poll, "Informe a pergunta da enquete (até 200 caracteres)."
+    if len(options) < 2:
+        return poll, "A enquete precisa ter pelo menos duas opções."
+    if len(options) > 6:
+        return poll, "A enquete pode ter no máximo seis opções."
+    if any(len(option) > 80 for option in options):
+        return poll, "Cada opção da enquete pode ter até 80 caracteres."
+    if len({option.casefold() for option in options}) != len(options):
+        return poll, "As opções da enquete não podem se repetir."
+    return poll, None
+
+
+def attach_poll_configurations(items, poll_configurations):
+    results = []
+    for item in items:
+        result = dict(item)
+        result["poll"] = poll_configurations.get(result["poll_id"])
+        results.append(result)
+    return results
+
+
 def create_master_from_terminal():
     if has_master_user():
         raise SystemExit("Já existe uma conta mestre.")
@@ -448,28 +449,6 @@ def login():
         return redirect(url_for("homepage"))
 
     return render_template("login.html")
-
-
-@app.route("/suporte", methods=["POST"])
-@login_required
-def enviar_suporte():
-    message = request.form.get("message", "").strip()
-    if not message:
-        return jsonify(error="Escreva uma mensagem antes de enviar."), 400
-    if len(message) > 3000:
-        return jsonify(error="A mensagem deve ter no máximo 3000 caracteres."), 400
-
-    try:
-        send_support_email(message, g.current_user)
-    except SupportEmailConfigurationError as error:
-        return jsonify(error=str(error)), 503
-    except (smtplib.SMTPException, OSError):
-        app.logger.exception("Falha ao enviar mensagem para o suporte.")
-        return jsonify(
-            error="Não foi possível enviar agora. Tente novamente mais tarde."
-        ), 502
-
-    return jsonify(message="Mensagem enviada. Obrigado pelo contato.")
 
 
 @app.route("/cadastro-usuario", methods=["GET", "POST"])
@@ -596,6 +575,8 @@ def cadastro():
 def salvarCadastro():
     values = event_form_values()
     error = validate_event(values)
+    poll, poll_error = poll_form_values()
+    error = error or poll_error
     if error:
         flash(error, "error")
         return redirect(url_for("painel_admin"))
@@ -608,7 +589,7 @@ def salvarCadastro():
             flash(str(image_error), "error")
             return redirect(url_for("painel_admin"))
     try:
-        create_event(**values, imagem=imagem or "")
+        create_event(**values, imagem=imagem or "", poll=poll)
     except DATABASE_ERRORS:
         remove_event_image(imagem)
         raise
@@ -625,13 +606,41 @@ def eventos():
 @app.route("/admin")
 @admin_required
 def painel_admin():
+    poll_configurations = list_poll_configurations()
     return render_template(
         "admin.html",
         users=list_users(),
-        events=list_events(),
-        notices=list_notices(),
+        events=attach_poll_configurations(list_events(), poll_configurations),
+        notices=attach_poll_configurations(list_notices(), poll_configurations),
         is_master=g.current_user["papel"] == "mestre",
     )
+
+
+@app.route("/enquetes/<int:poll_id>", methods=["GET"])
+@login_required
+def obter_resultados_enquete(poll_id):
+    results = get_poll_results(poll_id, g.current_user["id"])
+    if results is None:
+        abort(404)
+    response = jsonify(results)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.route("/enquetes/<int:poll_id>/votar", methods=["POST"])
+@login_required
+def votar_enquete(poll_id):
+    option_id = request.form.get("option_id", type=int)
+    if option_id is None or not cast_poll_vote(
+        poll_id, option_id, g.current_user["id"]
+    ):
+        abort(400, description="Opção de enquete inválida.")
+    results = get_poll_results(poll_id, g.current_user["id"])
+    if results is None:
+        abort(404)
+    response = jsonify(results)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @app.route("/admin/usuarios/criar", methods=["POST"])
@@ -730,10 +739,13 @@ def editar_evento_admin(event_id):
     if request.method == "POST":
         values = event_form_values()
         error = validate_event(values)
+        poll, poll_error = poll_form_values()
+        error = error or poll_error
         if error:
             flash(error, "error")
             invalid_event = dict(event)
             invalid_event.update(values)
+            invalid_event["poll"] = poll
             return render_template("cadastro.html", event=invalid_event), 400
         upload = request.files.get("imagem")
         new_image = None
@@ -744,6 +756,7 @@ def editar_evento_admin(event_id):
                 flash(str(image_error), "error")
                 invalid_event = dict(event)
                 invalid_event.update(values)
+                invalid_event["poll"] = poll
                 return render_template("cadastro.html", event=invalid_event), 400
 
         if new_image:
@@ -754,7 +767,9 @@ def editar_evento_admin(event_id):
             imagem = event["imagem"]
 
         try:
-            updated = update_event(event_id, **values, imagem=imagem)
+            updated = update_event(
+                event_id, **values, imagem=imagem, poll=poll, update_poll=True
+            )
         except DATABASE_ERRORS:
             remove_event_image(new_image)
             raise
@@ -765,7 +780,11 @@ def editar_evento_admin(event_id):
             remove_event_image(event["imagem"])
         flash("Evento atualizado.", "success")
         return redirect(url_for("painel_admin"))
-    return render_template("cadastro.html", event=event)
+    event_data = dict(event)
+    event_data["poll"] = (
+        get_poll_configuration(event["poll_id"]) if event["poll_id"] else None
+    )
+    return render_template("cadastro.html", event=event_data)
 
 
 @app.route("/admin/eventos/<int:event_id>/excluir", methods=["POST"])
@@ -787,14 +806,17 @@ def criar_aviso_admin():
     titulo = request.form.get("titulo", "").strip()
     mensagem = request.form.get("mensagem", "").strip()
     data = request.form.get("data", "").strip()
+    poll, poll_error = poll_form_values()
     if not titulo or len(titulo) > 100:
         flash("Informe o título do aviso (até 100 caracteres).", "error")
     elif not mensagem or len(mensagem) > 1000:
         flash("Informe a mensagem do aviso (até 1000 caracteres).", "error")
     elif not data:
         flash("Informe a data do aviso.", "error")
+    elif poll_error:
+        flash(poll_error, "error")
     else:
-        create_notice(titulo, mensagem, data)
+        create_notice(titulo, mensagem, data, poll=poll)
         flash("Aviso publicado.", "success")
     return redirect(url_for("painel_admin"))
 
@@ -808,14 +830,19 @@ def editar_aviso_admin(notice_id):
     titulo = request.form.get("titulo", "").strip()
     mensagem = request.form.get("mensagem", "").strip()
     data = request.form.get("data", "").strip()
+    poll, poll_error = poll_form_values()
     if not titulo or len(titulo) > 100:
         flash("Informe o título do aviso (até 100 caracteres).", "error")
     elif not mensagem or len(mensagem) > 1000:
         flash("Informe a mensagem do aviso (até 1000 caracteres).", "error")
     elif not data:
         flash("Informe a data do aviso.", "error")
+    elif poll_error:
+        flash(poll_error, "error")
     else:
-        updated = update_notice(notice_id, titulo, mensagem, data)
+        updated = update_notice(
+            notice_id, titulo, mensagem, data, poll=poll, update_poll=True
+        )
         if not updated:
             abort(404)
         flash("Aviso atualizado.", "success")

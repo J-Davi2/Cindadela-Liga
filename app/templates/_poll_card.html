@@ -1,0 +1,22 @@
+<section
+    class="poll-card"
+    data-poll-widget
+    data-poll-url="{{ url_for('obter_resultados_enquete', poll_id=poll_id) }}"
+    data-poll-vote-url="{{ url_for('votar_enquete', poll_id=poll_id) }}"
+    aria-label="Enquete"
+>
+    <input
+        type="hidden"
+        data-poll-csrf
+        value="{{ csrf_token() }}"
+    >
+    <h3 data-poll-question>Carregando enquete...</h3>
+    <div class="poll-card__options" data-poll-options></div>
+    <p class="poll-card__total" data-poll-total></p>
+    <p
+        class="poll-card__status"
+        data-poll-status
+        role="status"
+        aria-live="polite"
+    ></p>
+</section>

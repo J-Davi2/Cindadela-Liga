@@ -39,5 +39,8 @@
                 </div>
             </dialog>
         {% endif %}
+        {% if event["poll_id"] %}
+            {% with poll_id=event["poll_id"] %}{% include "_poll_card.html" %}{% endwith %}
+        {% endif %}
     </div>
 </article>

@@ -17,9 +17,6 @@ ou alterados pelos provedores.
    - `DATABASE_URL`: URL PostgreSQL do Supabase.
    - `SUPABASE_URL`: URL do projeto Supabase.
    - `SUPABASE_SERVICE_ROLE_KEY`: chave de serviço secreta do Supabase.
-   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME` e `SMTP_PASSWORD`: credenciais
-     SMTP usadas pelo formulário de suporte. O padrão de porta é 587; a porta
-     465 também é aceita. Para Gmail, use uma senha de app, não a senha normal.
 5. Faça o deploy. O app cria/atualiza as tabelas ao iniciar.
 
 Não publique valores secretos no GitHub. `.env.example` contém apenas os nomes

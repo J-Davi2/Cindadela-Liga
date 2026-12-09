@@ -63,6 +63,7 @@
                     <input type="file" name="imagem" accept="image/png,image/jpeg,image/gif,image/webp">
                     <small>JPG, PNG, GIF ou WebP; até 5 MB.</small>
                 </label>
+                {% with poll=None %}{% include "_poll_fields.html" %}{% endwith %}
                 <button class="admin-button" type="submit">Criar evento</button>
             </form>
         </section>
@@ -75,6 +76,7 @@
                 <label>Título do aviso<input type="text" name="titulo" maxlength="100" required></label>
                 <label>Data e hora<input type="datetime-local" name="data" required></label>
                 <label class="admin-form__wide">Mensagem<textarea name="mensagem" rows="4" maxlength="1000" required></textarea></label>
+                {% with poll=None %}{% include "_poll_fields.html" %}{% endwith %}
                 <button class="admin-button" type="submit">Publicar aviso</button>
             </form>
         </section>
@@ -191,11 +193,15 @@
                                 </summary>
                                 <div class="account-details-content">
                                     <p>{{ notice["mensagem"] }}</p>
+                                    {% if notice["poll_id"] %}
+                                        {% with poll_id=notice["poll_id"] %}{% include "_poll_card.html" %}{% endwith %}
+                                    {% endif %}
                                     <form class="admin-form admin-form--event account-edit-form" action="{{ url_for('editar_aviso_admin', notice_id=notice['id']) }}" method="post">
                                         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
                                         <label>Título do aviso<input type="text" name="titulo" value="{{ notice['titulo'] }}" maxlength="100" required></label>
                                         <label>Data e hora<input type="datetime-local" name="data" value="{{ notice['data'] }}" required></label>
                                         <label class="admin-form__wide">Mensagem<textarea name="mensagem" rows="4" maxlength="1000" required>{{ notice["mensagem"] }}</textarea></label>
+                                        {% with poll=notice["poll"] %}{% include "_poll_fields.html" %}{% endwith %}
                                         <button class="admin-button" type="submit">Salvar alterações</button>
                                     </form>
                                     <form class="account-delete-form" action="{{ url_for('excluir_aviso_admin', notice_id=notice['id']) }}" method="post" onsubmit="return confirm('Excluir este aviso?');">
@@ -237,6 +243,9 @@
                                             alt="Imagem do evento {{ event['nome'] }}"
                                         >
                                     {% endif %}
+                                    {% if event["poll_id"] %}
+                                        {% with poll_id=event["poll_id"] %}{% include "_poll_card.html" %}{% endwith %}
+                                    {% endif %}
                                     <form class="admin-form admin-form--event account-edit-form" action="{{ url_for('editar_evento_admin', event_id=event['id']) }}" method="post" enctype="multipart/form-data">
                                         <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
                                         <label>Nome do evento<input type="text" name="nome" value="{{ event['nome'] }}" maxlength="100" required></label>
@@ -269,6 +278,7 @@
                                                 Remover imagem atual
                                             </label>
                                         {% endif %}
+                                        {% with poll=event["poll"] %}{% include "_poll_fields.html" %}{% endwith %}
                                         <button class="admin-button" type="submit">Salvar alterações</button>
                                     </form>
                                     <form class="account-delete-form" action="{{ url_for('excluir_evento_admin', event_id=event['id']) }}" method="post" onsubmit="return confirm('Excluir este evento?');">

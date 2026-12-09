@@ -11,9 +11,9 @@ class MeuNav extends HTMLElement {
                 <span>Menu</span>
             </button>
             <nav id="site-navigation" aria-label="Navegação principal">
-                <a href="/homepage">inicio</a>
-                <a href="/membros">membros</a>
-                <a href="/galeria">galeria</a>
+                <a href="/homepage">Inicio</a>
+                <a href="/membros">Membros</a>
+                <a href="/galeria">Galeria</a>
                 ${profileLink}
             </nav>
         `;
@@ -269,8 +269,6 @@ document.querySelectorAll('[data-profile-avatar]').forEach((avatar) => {
 document.querySelectorAll('[data-support-dialog]').forEach((dialog) => {
     const form = dialog.querySelector('[data-support-form]');
     const message = dialog.querySelector('#support-message');
-    const status = dialog.querySelector('[data-support-status]');
-    const submitButton = form.querySelector('button[type="submit"]');
 
     document.querySelectorAll('[data-support-open]').forEach((button) => {
         button.addEventListener('click', () => {
@@ -288,32 +286,202 @@ document.querySelectorAll('[data-support-dialog]').forEach((dialog) => {
             dialog.close();
         }
     });
-    form.addEventListener('submit', async (event) => {
+    form.addEventListener('submit', (event) => {
         event.preventDefault();
-        status.hidden = true;
-        submitButton.disabled = true;
-
-        try {
-            const response = await fetch(form.action, {
-                method: 'POST',
-                body: new FormData(form),
-                headers: { Accept: 'application/json' },
-            });
-            const result = await response.json();
-            if (!response.ok) {
-                status.className = 'support-dialog__status support-dialog__status--error';
-                status.textContent = result.error || 'Não foi possível enviar a mensagem.';
-            } else {
-                status.className = 'support-dialog__status support-dialog__status--success';
-                status.textContent = result.message;
-                form.reset();
-            }
-        } catch {
-            status.className = 'support-dialog__status support-dialog__status--error';
-            status.textContent = 'Não foi possível enviar agora. Tente novamente mais tarde.';
-        } finally {
-            status.hidden = false;
-            submitButton.disabled = false;
+        const content = message.value.trim();
+        if (!content) {
+            message.focus();
+            return;
         }
+
+        const subject = 'Mensagem de suporte - Liga da Injustiça';
+        const mailto = `mailto:${form.dataset.supportEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(content)}`;
+        window.location.href = mailto;
     });
 });
+
+(() => {
+    document.querySelectorAll('[data-poll-fields]').forEach((fieldset) => {
+        const toggle = fieldset.querySelector('[data-poll-toggle]');
+        const inputs = fieldset.querySelector('[data-poll-inputs]');
+        const options = fieldset.querySelector('[data-poll-options]');
+        const addOption = fieldset.querySelector('[data-poll-add-option]');
+
+        const updateFields = () => {
+            inputs.hidden = !toggle.checked;
+            inputs.querySelectorAll('input').forEach((input) => {
+                input.disabled = !toggle.checked;
+            });
+            addOption.disabled = !toggle.checked || options.querySelectorAll('input').length >= 6;
+        };
+
+        toggle.addEventListener('change', updateFields);
+        addOption.addEventListener('click', () => {
+            const optionNumber = options.querySelectorAll('input').length + 1;
+            const label = document.createElement('label');
+            label.append(`Opção ${optionNumber}`);
+
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.name = 'poll_option';
+            input.maxLength = 80;
+            label.append(input);
+            options.append(label);
+            updateFields();
+            input.focus();
+        });
+        updateFields();
+    });
+
+    const pollWidgets = Array.from(document.querySelectorAll('[data-poll-widget]'));
+    const visiblePollWidgets = new Set();
+
+    const renderPoll = (widget, poll) => {
+        const question = widget.querySelector('[data-poll-question]');
+        const optionsContainer = widget.querySelector('[data-poll-options]');
+        const total = widget.querySelector('[data-poll-total]');
+        question.textContent = poll.question;
+        total.textContent = `${poll.total_votes} ${poll.total_votes === 1 ? 'voto' : 'votos'}`;
+        optionsContainer.replaceChildren();
+
+        poll.options.forEach((option) => {
+            const card = document.createElement('article');
+            card.className = 'poll-option';
+
+            const voteButton = document.createElement('button');
+            voteButton.className = 'poll-option__vote';
+            voteButton.type = 'button';
+            voteButton.textContent = option.text;
+            voteButton.setAttribute(
+                'aria-pressed',
+                String(option.id === poll.selected_option_id),
+            );
+            if (option.id === poll.selected_option_id) {
+                voteButton.classList.add('is-selected');
+            }
+            voteButton.addEventListener('click', () => submitPollVote(widget, option.id));
+
+            const count = document.createElement('span');
+            count.className = 'poll-option__count';
+            count.textContent = `${option.votes} ${option.votes === 1 ? 'voto' : 'votos'}`;
+
+            const progress = document.createElement('div');
+            progress.className = 'poll-option__progress';
+            progress.setAttribute('aria-hidden', 'true');
+            const progressFill = document.createElement('span');
+            progressFill.style.width = `${poll.total_votes
+                ? Math.round((option.votes / poll.total_votes) * 100)
+                : 0}%`;
+            progress.append(progressFill);
+
+            const voters = document.createElement('ul');
+            voters.className = 'poll-option__voters';
+            option.voters.forEach((name) => {
+                const voter = document.createElement('li');
+                voter.textContent = name;
+                voters.append(voter);
+            });
+
+            card.append(voteButton, count, progress, voters);
+            optionsContainer.append(card);
+        });
+    };
+
+    const requestPollData = async (widget, optionId) => {
+        const csrfToken = widget.querySelector('[data-poll-csrf]').value;
+        const url = optionId
+            ? widget.dataset.pollVoteUrl
+            : widget.dataset.pollUrl;
+        const requestOptions = optionId
+            ? {
+                method: 'POST',
+                body: new URLSearchParams({
+                    option_id: String(optionId),
+                    _csrf_token: csrfToken,
+                }),
+                headers: { Accept: 'application/json' },
+            }
+            : {
+                headers: { Accept: 'application/json' },
+                cache: 'no-store',
+            };
+
+        const response = await fetch(url, requestOptions);
+        const result = await response.json();
+        if (!response.ok) {
+            throw new Error(
+                result.description || result.error || 'Não foi possível carregar a enquete.',
+            );
+        }
+        return result;
+    };
+
+    const pollRequests = new WeakSet();
+
+    const refreshPoll = async (widget) => {
+        if (pollRequests.has(widget)) {
+            return;
+        }
+        pollRequests.add(widget);
+        try {
+            const poll = await requestPollData(widget);
+            renderPoll(widget, poll);
+            widget.querySelector('[data-poll-status]').textContent = '';
+        } catch {
+            widget.querySelector('[data-poll-status]').textContent =
+                'Não foi possível atualizar esta enquete. Tente novamente.';
+        } finally {
+            pollRequests.delete(widget);
+        }
+    };
+
+    const submitPollVote = async (widget, optionId) => {
+        if (pollRequests.has(widget)) {
+            return;
+        }
+        pollRequests.add(widget);
+        const status = widget.querySelector('[data-poll-status]');
+        try {
+            const poll = await requestPollData(widget, optionId);
+            renderPoll(widget, poll);
+            status.textContent = 'Voto salvo.';
+        } catch {
+            status.textContent = 'Não foi possível registrar o voto. Tente novamente.';
+        } finally {
+            pollRequests.delete(widget);
+        }
+    };
+
+    if ('IntersectionObserver' in window) {
+        const pollObserver = new IntersectionObserver((entries) => {
+            entries.forEach((entry) => {
+                if (entry.isIntersecting) {
+                    visiblePollWidgets.add(entry.target);
+                    refreshPoll(entry.target);
+                } else {
+                    visiblePollWidgets.delete(entry.target);
+                }
+            });
+        }, { rootMargin: '100px' });
+        pollWidgets.forEach((widget) => pollObserver.observe(widget));
+    } else {
+        pollWidgets.forEach((widget) => {
+            visiblePollWidgets.add(widget);
+            refreshPoll(widget);
+        });
+    }
+
+    if (pollWidgets.length) {
+        window.setInterval(() => {
+            if (!document.hidden) {
+                visiblePollWidgets.forEach(refreshPoll);
+            }
+        }, 10000);
+
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) {
+                visiblePollWidgets.forEach(refreshPoll);
+            }
+        });
+    }
+})();
